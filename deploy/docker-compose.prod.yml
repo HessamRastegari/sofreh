@@ -1,0 +1,54 @@
+# Production stack: Postgres + app + Cloudflare Tunnel. Nothing is published on
+# the host — the only way in is the outbound tunnel (HTTPS terminated at Cloudflare).
+name: sofreh
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: sofreh
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
+      POSTGRES_DB: sofreh
+    command: ["postgres", "-c", "shared_buffers=64MB", "-c", "max_connections=40", "-c", "work_mem=4MB"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sofreh -d sofreh"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    mem_limit: 256m
+    networks: [internal]
+
+  app:
+    image: sofreh-app:latest
+    restart: unless-stopped
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      DATABASE_ADMIN_URL: postgres://sofreh:${POSTGRES_PASSWORD}@db:5432/sofreh
+      DATABASE_URL: postgres://sofreh_app:${APP_DB_PASSWORD}@db:5432/sofreh
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?set in .env}
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?set in .env}
+      SEED_DEMO_PASSWORD: ${SEED_DEMO_PASSWORD:?set in .env}
+      DEMO_MODE: "true"
+      MIGRATE_ON_BOOT: "true"
+      SEED_IF_EMPTY: "true"
+      LOG_LEVEL: info
+    mem_limit: 400m
+    networks: [internal]
+
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:?set in .env}
+    depends_on: [app]
+    mem_limit: 96m
+    networks: [internal]
+
+volumes:
+  pgdata:
+
+networks:
+  internal:
