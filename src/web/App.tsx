@@ -5,6 +5,7 @@ import { ToastProvider } from './components/Toast.tsx';
 import { Landing } from './pages/Landing.tsx';
 import { GuestTable } from './pages/guest/GuestTable.tsx';
 import { Login } from './pages/Login.tsx';
+import { Walkthrough } from './pages/Walkthrough.tsx';
 
 // staff area is a separate chunk: guests on mobile data never download it
 const StaffApp = lazy(() => import('./pages/staff/StaffApp.tsx'));
@@ -19,6 +20,7 @@ export function App() {
               <Route path="/" element={<Landing />} />
               <Route path="/t/:token" element={<GuestTable />} />
               <Route path="/login" element={<Login />} />
+              <Route path="/walkthrough" element={<Walkthrough />} />
               <Route path="/app/*" element={<StaffApp />} />
               <Route path="/app" element={<Navigate to="/app/floor" replace />} />
               <Route path="*" element={<NotFound />} />

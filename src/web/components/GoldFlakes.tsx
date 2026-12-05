@@ -2,10 +2,10 @@ import { useEffect, useRef } from 'react';
 
 /**
  * Drifting gold-leaf flakes, as in the reference film. Canvas-based (one
- * draw call per flake, ~40 flakes), paused when off-screen or when the user
+ * draw call per flake, ~10–20 flakes, spread over the whole section), paused when off-screen or when the user
  * prefers reduced motion — decoration must never cost the guest battery.
  */
-export function GoldFlakes({ count = 38, className = 'gold-flakes' }: { count?: number; className?: string }) {
+export function GoldFlakes({ count = 16, className = 'gold-flakes' }: { count?: number; className?: string }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const canvas = ref.current;
@@ -25,7 +25,7 @@ export function GoldFlakes({ count = 38, className = 'gold-flakes' }: { count?: 
     function spawn(anywhere: boolean) {
       return {
         x: Math.random() * w, y: anywhere ? Math.random() * h : -20,
-        s: 3 + Math.random() * 9, vy: 0.15 + Math.random() * 0.45, vx: (Math.random() - 0.5) * 0.3,
+        s: 2.5 + Math.random() * 6, vy: 0.15 + Math.random() * 0.45, vx: (Math.random() - 0.5) * 0.3,
         a: Math.random() * Math.PI * 2, va: (Math.random() - 0.5) * 0.03, flip: Math.random() * Math.PI * 2, vf: 0.01 + Math.random() * 0.03,
         pts: Array.from({ length: 5 }, (_, i) => { const ang = (i / 5) * Math.PI * 2; const r = 0.55 + Math.random() * 0.5; return [Math.cos(ang) * r, Math.sin(ang) * r] as const; }),
       };
@@ -39,7 +39,7 @@ export function GoldFlakes({ count = 38, className = 'gold-flakes' }: { count?: 
         ctx.save();
         ctx.translate(f.x, f.y); ctx.rotate(f.a); ctx.scale(f.s * (0.35 + Math.abs(sx) * 0.65), f.s);
         const g = ctx.createLinearGradient(-1, -1, 1, 1);
-        const light = 0.55 + 0.45 * Math.abs(sx);
+        const light = (0.55 + 0.45 * Math.abs(sx)) * 0.85;
         g.addColorStop(0, `rgba(250, 230, 170, ${0.9 * light})`);
         g.addColorStop(0.5, `rgba(212, 175, 95, ${0.95 * light})`);
         g.addColorStop(1, `rgba(150, 110, 45, ${0.9 * light})`);

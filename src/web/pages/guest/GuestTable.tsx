@@ -9,6 +9,7 @@ import { useI18n } from '../../i18n/i18n.tsx';
 import { api, ApiError, randomId } from '../../lib/api.ts';
 import { useDebounced, useEventStream, useLoader, useNow } from '../../lib/hooks.ts';
 import type { MenuItem, GuestMenu, Order } from '../../lib/types.ts';
+import { activeSection } from '../../lib/scrollSpy.ts';
 import { OrderTracker } from './OrderTracker.tsx';
 import './guest.css';
 
@@ -42,6 +43,8 @@ export function GuestTable() {
   const [serviceOpen, setServiceOpen] = useState(false);
   const [activeCat, setActiveCat] = useState<string | null>(null);
   const menuRef = useRef<HTMLElement>(null);
+  const heroRef = useRef<HTMLElement>(null);
+  const [heroInView, setHeroInView] = useState(true);
 
   const refresh = useDebounced(() => { void orders.reload(); void menu.reload(); });
   useEventStream(menu.data ? `/api/guest/${token}/stream` : null, refresh);
@@ -60,6 +63,38 @@ export function GuestTable() {
       toast(t('guestUnavailable'), 'error');
     }
   }, [byId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // the category bar follows the reader through the menu
+  useEffect(() => {
+    if (!menu.data) return;
+    const ids = menu.data.categories.map((c) => c.id);
+    let raf = 0;
+    const onScroll = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        const sections = ids.flatMap((id) => {
+          const el = document.getElementById(`cat-${id}`);
+          return el ? [{ id, top: el.getBoundingClientRect().top + scrollY }] : [];
+        });
+        setActiveCat(activeSection(sections, scrollY + innerHeight * 0.35));
+      });
+    };
+    onScroll();
+    addEventListener('scroll', onScroll, { passive: true });
+    return () => { cancelAnimationFrame(raf); removeEventListener('scroll', onScroll); };
+  }, [menu.data]);
+  useEffect(() => {
+    document.querySelector(`.g-cat[data-cat="${activeCat}"]`)?.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' });
+  }, [activeCat]);
+
+  // the floating waiter button waits until the hero (which has its own) scrolls away
+  useEffect(() => {
+    const el = heroRef.current;
+    if (!el) return;
+    const io = new IntersectionObserver(([e]) => setHeroInView(!!e?.isIntersecting), { threshold: 0.25 });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [menu.data]);
 
   const add = useCallback((id: string, d = 1) => setCart((c) => ({ ...c, [id]: Math.max(0, Math.min(20, (c[id] ?? 0) + d)) })), []);
 
@@ -99,17 +134,27 @@ export function GuestTable() {
 
   return (
     <div className="g-root">
-      <TopNav title={pick(tenant, 'name')} right={<span className="topnav__link" style={{ opacity: 1 }}>{t('table', { label: table.label })}</span>} />
+      <TopNav solid title={pick(tenant, 'name')} right={<span className="topnav__chip">{t('table', { label: table.label })}</span>} />
 
-      {/* Section 01 — the reveal */}
-      <section className="surface-ox g-hero">
-        <GoldFlakes />
-        <p className="eyebrow g-hero__eyebrow">{pick(tenant, 'city')}</p>
-        <h1 className="display display--rose g-hero__title">{pick(tenant, 'tagline')}</h1>
-        {hero?.image && <img className="g-hero__img" src={hero.image} alt={pick(hero, 'name')} onError={(e) => (e.currentTarget.style.display = 'none')} />}
-        <button className="link-cta g-hero__cta" onClick={() => menuRef.current?.scrollIntoView({ behavior: 'smooth' })}>
-          {t('guestDiscover')} <span aria-hidden>›</span>
-        </button>
+      {/* Section 01 — the reveal: the dish fills its half of the screen */}
+      <section ref={heroRef} className="g-hero">
+        <div className="g-hero__media">
+          {hero?.image && <img src={hero.image} alt={pick(hero, 'name')} onError={(e) => (e.currentTarget.style.display = 'none')} />}
+          <GoldFlakes count={12} />
+          {hero && <p className="g-hero__caption">{pick(hero, 'name')} · <span className="num">{money(hero.price)}</span></p>}
+        </div>
+        <div className="g-hero__content">
+          <p className="eyebrow g-hero__eyebrow">{pick(tenant, 'city')} · {t('table', { label: table.label })}</p>
+          <h1 className="display g-hero__title">{pick(tenant, 'tagline')}</h1>
+          <div className="g-hero__actions">
+            <button className="btn btn--gold btn--lg" onClick={() => menuRef.current?.scrollIntoView({ behavior: 'smooth' })}>
+              {t('guestDiscover')} <span aria-hidden className="btn__arrow">›</span>
+            </button>
+            <button className="btn btn--ghost-light btn--lg" onClick={() => setServiceOpen(true)}>
+              <BellIcon /> {t('guestCallWaiter')}
+            </button>
+          </div>
+        </div>
       </section>
 
       {activeOrders.length > 0 && (
@@ -120,21 +165,24 @@ export function GuestTable() {
         </section>
       )}
 
-      {/* Section 02 — the signature */}
+      {/* Section 02 — the signature: dark, photo-led */}
       {signature && (
-        <section className="surface-cream g-signature">
-          <GoldFlakes count={18} />
-          <p className="eyebrow" style={{ color: 'var(--ink-700)', textAlign: 'center' }}>{t('guestSignature')}</p>
-          <h2 className="display g-signature__title">{pick(signature, 'name')}</h2>
-          {signature.image && <img className="g-signature__img" src={signature.image} alt="" onError={(e) => (e.currentTarget.style.display = 'none')} />}
-          <div className="g-signature__foot container">
+        <section className="g-signature">
+          <div className="g-signature__media">
+            {signature.image && <img src={signature.image} alt="" loading="lazy" onError={(e) => (e.currentTarget.style.display = 'none')} />}
+          </div>
+          <div className="g-signature__content">
+            <GoldFlakes count={10} />
+            <p className="eyebrow g-signature__eyebrow">{t('guestSignature')}</p>
+            <h2 className="display g-signature__title">{pick(signature, 'name')}</h2>
             <p className="g-signature__desc">{pick(signature, 'desc')}</p>
             <div className="g-signature__buy">
-              <span className="serif g-signature__price num">{money(signature.price)}</span>
-              <button className="btn btn--ghost-dark" disabled={!signature.available} onClick={() => add(signature.id)}>
-                {signature.available ? t('guestAddToOrder') : t('guestSoldOut')}
-              </button>
+              <span className="g-signature__price num">{money(signature.price)}</span>
+              <span className="g-signature__prep">{t('guestPrep', { n: signature.prepMinutes })}</span>
             </div>
+            <button className="btn btn--saffron btn--lg" disabled={!signature.available} onClick={() => add(signature.id)}>
+              {signature.available ? <><PlusIcon /> {t('guestAddToOrder')}</> : t('guestSoldOut')}
+            </button>
           </div>
         </section>
       )}
@@ -142,11 +190,15 @@ export function GuestTable() {
       {/* Section 03 — the menu */}
       <section ref={menuRef} className="surface-ox g-menu">
         <div className="container">
-          <p className="eyebrow">{t('guestMenuEyebrow')}</p>
-          <h2 className="display g-menu__title">{t('guestMenuTitle')}</h2>
+          <div className="g-menu__head">
+            <p className="eyebrow">{t('guestMenuEyebrow')}</p>
+            <h2 className="display g-menu__title">{t('guestMenuTitle')}</h2>
+          </div>
           <nav className="g-cats" aria-label={t('guestMenuTitle')}>
             {categories.map((c) => (
-              <a key={c.id} href={`#cat-${c.id}`} className={`g-cat ${activeCat === c.id ? 'is-active' : ''}`} onClick={() => setActiveCat(c.id)}>{pick(c, 'name')}</a>
+              <a key={c.id} data-cat={c.id} href={`#cat-${c.id}`} className={`g-cat ${activeCat === c.id ? 'is-active' : ''}`} aria-current={activeCat === c.id ? 'true' : undefined}>
+                {pick(c, 'name')} <span className="g-cat__n num">{items.filter((i) => i.categoryId === c.id).length}</span>
+              </a>
             ))}
           </nav>
           {categories.map((c) => (
@@ -173,8 +225,8 @@ export function GuestTable() {
         </div>
       )}
 
-      <button className="fab" style={count > 0 ? { bottom: 'calc(96px + env(safe-area-inset-bottom))' } : undefined} onClick={() => setServiceOpen(true)} aria-label={t('guestServiceTitle')}>
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 18h16M6 18a6 6 0 0 1 12 0M12 8V6m-2 0h4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg>
+      <button className={`fab ${heroInView && count === 0 ? 'fab--away' : ''}`} tabIndex={heroInView && count === 0 ? -1 : undefined} style={count > 0 ? { bottom: 'calc(96px + env(safe-area-inset-bottom))' } : undefined} onClick={() => setServiceOpen(true)} aria-label={t('guestCallWaiter')}>
+        <BellIcon /><span className="fab__label">{t('guestCallWaiter')}</span>
       </button>
 
       <CartSheet
@@ -196,21 +248,21 @@ export function GuestTable() {
 function MenuCard({ item, qty, onAdd, onRemove }: { item: MenuItem; qty: number; onAdd: () => void; onRemove: () => void }) {
   const { t, pick, money } = useI18n();
   return (
-    <article className={`g-card ${item.available ? '' : 'is-soldout'}`}>
+    <article className={`g-card ${item.available ? '' : 'is-soldout'} ${qty > 0 ? 'is-picked' : ''}`}>
       <div className="g-card__media">
         {item.image ? <img src={item.image} alt="" loading="lazy" onError={(e) => (e.currentTarget.style.display = 'none')} /> : null}
+        <span className="g-card__prep">{t('guestPrep', { n: item.prepMinutes })}</span>
         {!item.available && <span className="g-card__soldout">{t('guestSoldOut')}</span>}
       </div>
       <div className="g-card__body">
-        <h4 className="serif g-card__name">{pick(item, 'name')}</h4>
+        <h4 className="g-card__name">{pick(item, 'name')}</h4>
         <p className="g-card__desc">{pick(item, 'desc')}</p>
         <div className="g-card__foot">
-          <div>
-            <div className="num g-card__price">{money(item.price)}</div>
-            <div className="g-card__prep">{t('guestPrep', { n: item.prepMinutes })}</div>
-          </div>
+          <div className="num g-card__price">{money(item.price)}</div>
           {qty === 0 ? (
-            <button className="btn btn--sm btn--ghost-light" onClick={onAdd} disabled={!item.available} aria-label={`${t('guestAdd')} ${pick(item, 'name')}`}>{t('guestAdd')}</button>
+            <button className="btn btn--gold btn--sm g-card__add" onClick={onAdd} disabled={!item.available} aria-label={`${t('guestAdd')} ${pick(item, 'name')}`}>
+              <PlusIcon /> {t('guestAdd')}
+            </button>
           ) : (
             <div className="stepper" role="group" aria-label={pick(item, 'name')}>
               <button onClick={onRemove} aria-label="−">−</button>
@@ -222,6 +274,14 @@ function MenuCard({ item, qty, onAdd, onRemove }: { item: MenuItem; qty: number;
       </div>
     </article>
   );
+}
+
+function PlusIcon() {
+  return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" /></svg>;
+}
+
+function BellIcon() {
+  return <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 18h16M6 18a6 6 0 0 1 12 0M12 8V6m-2 0h4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg>;
 }
 
 function CartSheet({ open, onClose, token, secret, lines, total, onQty, onPlaced, onUnavailable }: {

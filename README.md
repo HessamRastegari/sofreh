@@ -2,11 +2,12 @@
 
 **QR table ordering and order lifecycle for cafes and restaurants in Iran.**
 
-A guest scans the QR code on their table and gets the restaurant's bilingual menu (Persian by default, English on request). They order, then follow the order live on their phone. The waiter confirms it, the kitchen cooks it, the waiter serves it and records the payment. Every screen updates in real time.
+A guest scans the QR code on their table and gets the restaurant's bilingual menu (Persian by default, English on request). They order, then follow the order live on their phone. The waiter confirms it, the kitchen cooks it, the waiter serves it, and the waiter or cashier records the payment from the bill. Guests who'd rather not use their phone tell the waiter, who enters the order on the Floor screen. An order can be changed until the kitchen starts cooking. Every screen updates in real time.
 
 On top of that workflow there is one AI capability: a **prep-time model trained on each restaurant's own order history**. It tells the guest how long the food will take, shows the kitchen how far along each ticket is, and shows the manager how accurate its promises have been.
 
 - **Live demo:** https://abrnoc.rastegari.site (demo accounts are listed on the login page)
+- **Walkthrough videos (Persian):** https://abrnoc.rastegari.site/walkthrough
 - **Scope and acceptance criteria:** [SCOPE.md](SCOPE.md)
 - **Decisions, including the ones that may be wrong:** [DECISIONS.md](DECISIONS.md)
 - **AI capability and AI tools used:** [AI_USAGE.md](AI_USAGE.md)
@@ -20,18 +21,19 @@ On top of that workflow there is one AI capability: a **prep-time model trained 
 ```
  Guest (phone, no account)          Waiter (floor)            Kitchen (line)            Manager / Owner
  ─────────────────────────          ──────────────            ──────────────            ───────────────
- scan table QR → menu (FA/EN)
- add dishes → live ETA quote
- place order ──────────────────────▶ NEW  ─ Accept ─────────▶ WAITING ─ Start cooking
-   tracker updates live ◀──────────────────────────────────── COOKING ─ Mark ready
+ scan table QR → menu (FA/EN)       + New order (at table) ─┐
+ add dishes → live ETA quote                                │
+ place order ──────────────────────▶ NEW  ─ Accept ─────────┴▶ WAITING ─ Start cooking
+   tracker updates live              Change (until cooking)
+                     ◀──────────────────────────────────────── COOKING ─ Mark ready
                                      READY ◀──────────────────────┘
-                                     Served → Take payment (cash / card POS)
+                                     Served ──▶ Cashier: bill → payment (cash / card POS)
  "call waiter" / "bill" ───────────▶ banner on the floor                              menu, prices, sold-out
  cancel (only before accepted)       cancel with reason                               tables + QR codes
                                                                                        insights + model retrain
 ```
 
-Order states: `placed → accepted → preparing → ready → served → paid`, and `cancelled` from the first three. The server checks **who** may make each move (`src/shared/orderStateMachine.ts`). It also checks **whether the order is still in the state the user saw** (optimistic locking).
+Order states: `placed → accepted → preparing → ready → served → paid`, and `cancelled` from the first three. A waiter's own order starts at `accepted`. Lines can be changed in `placed` and `accepted` only; kept lines keep the price they were ordered at. The server checks **who** may make each move (`src/shared/orderStateMachine.ts`). It also checks **whether the order is still in the state the user saw** (optimistic locking).
 
 ## Architecture
 
@@ -83,7 +85,7 @@ npm run db:reset                  # migrate + seed (2 restaurants, 45 days of si
 npm run dev                       # API on :8080, web on http://localhost:5173
 ```
 
-Demo staff accounts: `owner`, `manager`, `waiter`, `waiter2` and `kitchen` at `@zarrin.example`, plus `owner`, `waiter` and `kitchen` at `@naranj.example`. The password is `SEED_DEMO_PASSWORD` from `.env` (`demo1234` in dev). The landing page and the login page link to one demo table for each restaurant.
+Demo staff accounts: `owner`, `manager`, `waiter`, `waiter2`, `kitchen` and `cashier` at `@zarrin.example`, plus `owner`, `waiter`, `kitchen` and `cashier` at `@naranj.example`. The password is `SEED_DEMO_PASSWORD` from `.env` (`demo1234` in dev). The landing page and the login page link to one demo table for each restaurant.
 
 ### Environment
 
@@ -112,9 +114,9 @@ npm run db:reset                  # wipes tenant data and reseeds (deterministic
 ## Tests
 
 ```bash
-npm test                          # 68 unit + integration tests (needs the dev Postgres running)
-npm run test:e2e                  # 7 browser tests in Chrome, own database and port
-BASE_URL=https://abrnoc.rastegari.site npx tsx tests/smoke/live.smoke.ts   # 46 black-box scenarios against a deployment
+npm test                          # 97 unit + integration tests (needs the dev Postgres running)
+npm run test:e2e                  # 11 browser tests in Chrome, own database and port
+BASE_URL=https://abrnoc.rastegari.site npx tsx tests/smoke/live.smoke.ts   # 50 black-box scenarios against a deployment
 SCREENS_DIR=/abs/dir npx playwright test tests/e2e/screens.spec.ts          # screenshot tour of every screen
 npm run typecheck
 ```

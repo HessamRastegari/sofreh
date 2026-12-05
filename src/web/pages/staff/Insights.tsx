@@ -157,16 +157,16 @@ function BarChart({ data }: { data: { label: string; value: number; tip: string 
   return (
     <div className="chart">
       <svg viewBox={`0 0 ${W} ${H + pad}`} role="img" aria-hidden="true" preserveAspectRatio="none" style={{ direction: 'ltr' }}>
-        {[0.5, 1].map((f) => <line key={f} x1="0" x2={W} y1={H - H * f * 0.92} y2={H - H * f * 0.92} stroke="rgba(30,36,32,0.08)" strokeWidth="1" />)}
-        <line x1="0" x2={W} y1={H} y2={H} stroke="rgba(30,36,32,0.25)" strokeWidth="1" />
+        {[0.5, 1].map((f) => <line key={f} x1="0" x2={W} y1={H - H * f * 0.92} y2={H - H * f * 0.92} style={{ stroke: 'rgba(var(--ink-rgb),0.08)' }} strokeWidth="1" />)}
+        <line x1="0" x2={W} y1={H} y2={H} style={{ stroke: 'rgba(var(--ink-rgb),0.25)' }} strokeWidth="1" />
         {data.map((d, i) => {
           const h = Math.max(d.value > 0 ? 2 : 0, (d.value / max) * H * 0.92);
           const x = i * (bw + gap);
           return (
             <g key={i} onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)}>
               <rect x={x} y={0} width={bw} height={H} fill="transparent" />
-              <path d={roundedTop(x, H - h, bw, h, Math.min(4, bw / 2))} fill={hover === null || hover === i ? '#2f5d46' : 'rgba(47,93,70,0.45)'} />
-              {(data.length <= 14 || i % 3 === 0) && <text x={x + bw / 2} y={H + 15} textAnchor="middle" fontSize="10" fill="rgba(30,36,32,0.6)">{d.label}</text>}
+              <path d={roundedTop(x, H - h, bw, h, Math.min(4, bw / 2))} style={{ fill: hover === null || hover === i ? 'var(--pista-700)' : 'color-mix(in srgb, var(--pista-700) 45%, transparent)' }} />
+              {(data.length <= 14 || i % 3 === 0) && <text x={x + bw / 2} y={H + 15} textAnchor="middle" fontSize="10" style={{ fill: 'rgba(var(--ink-rgb),0.6)' }}>{d.label}</text>}
             </g>
           );
         })}

@@ -1,16 +1,17 @@
 # Handover
 
-## Status (2026-12-04)
+## Status (2026-12-05)
 | Area | State |
 |---|---|
 | Primary workflow (QR order → floor → kitchen → served → paid) | complete, tested, live |
+| Waiter-entered orders, changing an order before cooking, cashier + bill | complete, tested, live (2026-12-05) |
 | Multi-tenancy (RLS), RBAC, concurrency control | complete, tested locally and against the live site |
 | AI prep-time model (train, gate, predict, explain, retrain, monitor) | complete, tested |
 | Bilingual UI FA/EN, desktop and phone | complete, screen-reviewed |
-| Deployment | live at **https://abrnoc.rastegari.site** |
-| Tests | 68 unit + integration, 7 e2e + screen tour, 46 live scenarios: all passing (TESTING.md) |
-| GitHub repository | **not created yet**: needs the owner's GitHub sign-in and go-ahead |
-| Recorded walkthrough | script and screenshots ready; **the video must be recorded by the owner** |
+| Deployment | live at **https://abrnoc.rastegari.site** (walkthrough videos at `/walkthrough`) |
+| Tests | 97 unit + integration, 11 e2e + screen tour, 50 live scenarios: all passing (TESTING.md) |
+| GitHub repository | https://github.com/HessamRastegari/sofreh (public) |
+| Recorded walkthrough | English and Persian videos, plus a short video of the waiter, change and cashier features |
 
 ## Local setup
 See README.md → "Local setup". In short: `npm ci && cp .env.example .env && docker compose up -d && npm run db:reset && npm run dev`.
@@ -42,7 +43,11 @@ split -b 8m image.tar.gz part_ && rsync -z --partial part_* root@<vps-host>:/opt
 ssh root@<vps-host> 'cd /opt/sofreh && cat parts/part_* > image.tar.gz && sha256sum image.tar.gz'   # compare with local
 ssh root@<vps-host> 'cd /opt/sofreh && docker tag sofreh-app:latest sofreh-app:prev; gunzip -c image.tar.gz | docker load && docker compose up -d && rm -rf parts image.tar.gz'
 ```
-**Rollback:** `docker tag sofreh-app:prev sofreh-app:latest && docker compose up -d app`. Migrations are forward-only; write them to be backward compatible with the previous app version.
+**Rollback:** `docker tag sofreh-app:prev sofreh-app:latest && docker compose up -d app`. Migrations are forward-only; write them to be backward compatible with the previous app version (004/005 only add a role value, two columns and two accounts, so the previous image still runs on the new schema).
+
+**Before a deploy that migrates:** take a dump (`docker compose exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' | gzip > backups/<name>.sql.gz`). The 2026-12-05 deploy has one in `/opt/sofreh/backups/`.
+
+**Run long steps on the server with `nohup`** (the SSH link drops). Don't use `pkill -f 'docker load'` over SSH: the pattern matches the SSH command itself and ends the session.
 
 **Verify after every deploy:** `BASE_URL=https://abrnoc.rastegari.site npx tsx tests/smoke/live.smoke.ts`. It uses the demo accounts, cancels or settles every order it creates, and restores any menu change.
 
@@ -59,9 +64,10 @@ ssh root@<vps-host> 'cd /opt/sofreh && docker tag sofreh-app:latest sofreh-app:p
 3. **Demo mode is on in production** (`DEMO_MODE=true`): `/api/demo` and the login page publish the demo password, by design for reviewers. Turn it off and reset passwords before any real restaurant uses the system.
 4. **Static QR tokens** can be abused from a photo until replaced (DECISIONS.md M2).
 5. **Expired sessions accumulate** in the `sessions` table. Add a periodic `DELETE FROM sessions WHERE expires_at < now()`.
-6. **The current production image is a thin hot-fix layer** over the originally deployed image (DECISIONS.md M7). The next full build from the repository replaces it.
+6. **The current production image** is the full build of 2026-12-05 plus thin web-only layers (the walkthrough page and clock fix, and the login page's cashier tiles; DECISIONS.md M7).
 7. **Old font URL in Cloudflare's cache.** Before the font was protected, `/fonts/licensed/IRANSansXFaNum-*.ttf` was cached at Cloudflare's edge (4 h TTL). The server no longer has the files, so the cached copy expires on its own. To remove it at once: Cloudflare dashboard → rastegari.site → Caching → Configuration → Custom Purge → both URLs. (The deploy token can't purge the cache.)
 8. **Simulated history:** reseeding (`--reset`) regenerates fictional history and wipes real data. Never run it against a real restaurant's database.
+9. **Walkthrough videos are not in git.** `public/media/walkthrough/*.mp4` (46 MB, web-encoded from the videos in `FINAL_SUBMISSION/05_RECORDED_WALKTHROUGH`) are gitignored to keep the repository small. A build from a fresh clone shows empty players on `/walkthrough` until the two files are put back (re-encode with `ffmpeg -crf 25 -movflags +faststart`).
 
 ## Maintenance guidance
 - **Adding a tenant-owned table:** include `tenant_id`, add it to the RLS loop in a new migration (`ENABLE` + `FORCE` + policy), use composite foreign keys `(tenant_id, …)`, and access it only through `withTenant()`. Add an isolation test.

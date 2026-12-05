@@ -3,7 +3,7 @@ import type { Sql, Tx } from '../db/client.ts';
 import { one, withTenant } from '../db/client.ts';
 import { AppError, badRequest, conflict, forbidden, notFound } from '../lib/errors.ts';
 import { publish } from '../lib/events.ts';
-import { checkTransition, STATUS_TIMESTAMP, type Actor, type OrderStatus } from '../../shared/orderStateMachine.ts';
+import { canEditOrder, checkTransition, STATUS_TIMESTAMP, type Actor, type OrderStatus } from '../../shared/orderStateMachine.ts';
 import { estimate } from './eta.ts';
 
 export const placeOrderSchema = z.object({
@@ -16,6 +16,23 @@ export const placeOrderSchema = z.object({
     .max(30),
 });
 export type PlaceOrderInput = z.infer<typeof placeOrderSchema>;
+
+const lineSchema = z.object({ menuItemId: z.string().uuid(), quantity: z.number().int().min(1).max(20), note: z.string().trim().max(140).default('') });
+
+export const staffOrderSchema = z.object({
+  tableId: z.string().uuid(),
+  idempotencyKey: z.string().min(8).max(80).regex(/^[A-Za-z0-9_-]+$/),
+  note: z.string().trim().max(300).default(''),
+  items: z.array(lineSchema).min(1).max(30),
+});
+export type StaffOrderInput = z.infer<typeof staffOrderSchema>;
+
+/** The full desired list of lines. Lines with an id are existing lines (their price snapshot is kept). */
+export const editOrderSchema = z.object({
+  version: z.number().int().positive(),
+  lines: z.array(lineSchema.extend({ id: z.string().uuid().optional() })).min(1).max(30),
+});
+export type EditOrderInput = z.infer<typeof editOrderSchema>;
 
 export const transitionSchema = z.object({
   to: z.enum(['accepted', 'preparing', 'ready', 'served', 'paid', 'cancelled']),
@@ -33,6 +50,7 @@ export interface OrderDto {
   version: number;
   tableId: string;
   tableLabel: string;
+  source: 'qr' | 'staff';
   total: number;
   note: string;
   paymentMethod: string | null;
@@ -61,45 +79,8 @@ export async function placeOrder(sql: Sql, ctx: { tenantId: string; tableId: str
 
   try {
     const order = await withTenant(sql, ctx.tenantId, async (tx) => {
-      const ids = [...new Set(input.items.map((i) => i.menuItemId))];
-      const menu = await tx`
-        SELECT id, name_fa, name_en, price, prep_minutes, available
-          FROM menu_items WHERE id IN ${tx(ids)} FOR SHARE`;
-      const byId = new Map(menu.map((m) => [m.id as string, m]));
-      const missing = ids.filter((id) => !byId.has(id));
-      if (missing.length) throw new AppError(422, 'unknown_items', 'Some items are not on this menu', { itemIds: missing });
-      const unavailable = ids.filter((id) => !byId.get(id)!.available);
-      if (unavailable.length) throw new AppError(409, 'items_unavailable', 'Some items just became unavailable', { itemIds: unavailable });
-
-      const [tenant] = await tx`SELECT timezone FROM tenants`;
-      const tz = tenant!.timezone as string;
-      const { day } = one(await tx`SELECT (now() AT TIME ZONE ${tz})::date::text AS day`);
-      const { lastNo } = one(await tx`
-        INSERT INTO order_counters (tenant_id, day, last_no) VALUES (${ctx.tenantId}, ${day}, 1)
-        ON CONFLICT (tenant_id, day) DO UPDATE SET last_no = order_counters.last_no + 1
-        RETURNING last_no`);
-
-      const lines = input.items.map((i) => {
-        const m = byId.get(i.menuItemId)!;
-        return { m, quantity: i.quantity, note: i.note };
-      });
-      const total = lines.reduce((s, l) => s + Number(l.m.price) * l.quantity, 0);
-      const eta = await estimate(tx, lines.map((l) => ({ prepMinutes: l.m.prepMinutes as number, quantity: l.quantity })), tz);
-
-      const [o] = await tx`
-        INSERT INTO orders ${tx({
-          tenantId: ctx.tenantId, tableId: ctx.tableId, orderNo: lastNo, businessDay: day, total,
-          guestNote: input.note, idempotencyKey: input.idempotencyKey, guestTokenHash: ctx.guestTokenHash,
-          etaMinutes: eta.minutes, etaLow: eta.low, etaHigh: eta.high, etaSource: eta.source,
-        })}
-        RETURNING id`;
-      await tx`INSERT INTO order_items ${tx(lines.map((l) => ({
-        tenantId: ctx.tenantId, orderId: o!.id, menuItemId: l.m.id, nameFa: l.m.nameFa, nameEn: l.m.nameEn,
-        unitPrice: l.m.price, prepMinutes: l.m.prepMinutes, quantity: l.quantity, note: l.note,
-      })))}`;
-      await tx`INSERT INTO order_events ${tx({ tenantId: ctx.tenantId, orderId: o!.id, toStatus: 'placed', actorKind: 'guest' })}`;
-      await publish(tx, { tenantId: ctx.tenantId, type: 'order', orderId: o!.id, tableId: ctx.tableId });
-      return (await loadOrders(tx, { ids: [o!.id] }))[0]!;
+      const id = await insertOrder(tx, { tenantId: ctx.tenantId, tableId: ctx.tableId, guestTokenHash: ctx.guestTokenHash, createdBy: null }, input);
+      return (await loadOrders(tx, { ids: [id] }))[0]!;
     });
     return { order, replayed: false };
   } catch (e) {
@@ -110,6 +91,185 @@ export async function placeOrder(sql: Sql, ctx: { tenantId: string; tableId: str
     }
     throw e;
   }
+}
+
+/** Reads current prices and availability (locked FOR SHARE) for the given menu items. */
+async function lockMenuItems(tx: Tx, ids: string[]) {
+  const unique = [...new Set(ids)];
+  const menu = await tx`
+    SELECT id, name_fa, name_en, price, prep_minutes, available
+      FROM menu_items WHERE id IN ${tx(unique)} FOR SHARE`;
+  const byId = new Map(menu.map((m) => [m.id as string, m]));
+  const missing = unique.filter((id) => !byId.has(id));
+  if (missing.length) throw new AppError(422, 'unknown_items', 'Some items are not on this menu', { itemIds: missing });
+  return byId;
+}
+
+function assertAvailable(byId: Map<string, Record<string, unknown>>, ids: string[]) {
+  const unavailable = [...new Set(ids)].filter((id) => !byId.get(id)!.available);
+  if (unavailable.length) throw new AppError(409, 'items_unavailable', 'Some items just became unavailable', { itemIds: unavailable });
+}
+
+async function tenantTimezone(tx: Tx): Promise<string> {
+  const [tenant] = await tx`SELECT timezone FROM tenants`;
+  return tenant!.timezone as string;
+}
+
+/** Inserts a new order in status `placed` and returns its id. Prices come from the database, never the client. */
+async function insertOrder(
+  tx: Tx,
+  ctx: { tenantId: string; tableId: string; guestTokenHash: string | null; createdBy: string | null },
+  input: { idempotencyKey: string; note: string; items: { menuItemId: string; quantity: number; note: string }[] },
+): Promise<string> {
+  const byId = await lockMenuItems(tx, input.items.map((i) => i.menuItemId));
+  assertAvailable(byId, input.items.map((i) => i.menuItemId));
+
+  const tz = await tenantTimezone(tx);
+  const { day } = one(await tx`SELECT (now() AT TIME ZONE ${tz})::date::text AS day`);
+  const { lastNo } = one(await tx`
+    INSERT INTO order_counters (tenant_id, day, last_no) VALUES (${ctx.tenantId}, ${day}, 1)
+    ON CONFLICT (tenant_id, day) DO UPDATE SET last_no = order_counters.last_no + 1
+    RETURNING last_no`);
+
+  const lines = input.items.map((i) => ({ m: byId.get(i.menuItemId)!, quantity: i.quantity, note: i.note }));
+  const total = lines.reduce((s, l) => s + Number(l.m.price) * l.quantity, 0);
+  const eta = await estimate(tx, lines.map((l) => ({ prepMinutes: l.m.prepMinutes as number, quantity: l.quantity })), tz);
+  const staff = ctx.createdBy !== null;
+
+  const [o] = await tx`
+    INSERT INTO orders ${tx({
+      tenantId: ctx.tenantId, tableId: ctx.tableId, orderNo: lastNo, businessDay: day, total,
+      guestNote: input.note, idempotencyKey: input.idempotencyKey, guestTokenHash: ctx.guestTokenHash,
+      source: staff ? 'staff' : 'qr', createdBy: ctx.createdBy,
+      etaMinutes: eta.minutes, etaLow: eta.low, etaHigh: eta.high, etaSource: eta.source,
+    })}
+    RETURNING id`;
+  await tx`INSERT INTO order_items ${tx(lines.map((l) => ({
+    tenantId: ctx.tenantId, orderId: o!.id, menuItemId: l.m.id, nameFa: l.m.nameFa, nameEn: l.m.nameEn,
+    unitPrice: l.m.price, prepMinutes: l.m.prepMinutes, quantity: l.quantity, note: l.note,
+  })))}`;
+  await tx`INSERT INTO order_events ${tx({ tenantId: ctx.tenantId, orderId: o!.id, toStatus: 'placed', actorKind: staff ? 'staff' : 'guest', actorUserId: ctx.createdBy })}`;
+  await publish(tx, { tenantId: ctx.tenantId, type: 'order', orderId: o!.id, tableId: ctx.tableId });
+  return o!.id as string;
+}
+
+/**
+ * A waiter takes the order at the table (for guests who don't use the QR code).
+ * The waiter is the human who confirms it, so it goes straight to `accepted`
+ * and the kitchen sees it at once. Idempotent per staff member.
+ */
+export async function placeStaffOrder(sql: Sql, ctx: { tenantId: string; userId: string; role: Actor }, input: StaffOrderInput): Promise<{ order: OrderDto; replayed: boolean }> {
+  const replay = await findStaffReplay(sql, ctx, input.idempotencyKey);
+  if (replay) return { order: replay, replayed: true };
+  try {
+    const order = await withTenant(sql, ctx.tenantId, async (tx) => {
+      const [table] = await tx`SELECT id FROM dining_tables WHERE id = ${input.tableId} AND active`;
+      if (!table) throw notFound('Table');
+      const id = await insertOrder(tx, { tenantId: ctx.tenantId, tableId: input.tableId, guestTokenHash: null, createdBy: ctx.userId }, input);
+      return transitionOrder(tx, { tenantId: ctx.tenantId, actor: ctx.role, actorUserId: ctx.userId }, id, { to: 'accepted', version: 1 });
+    });
+    return { order, replayed: false };
+  } catch (e) {
+    if (isUniqueViolation(e, 'orders_tenant_id_idempotency_key_key')) {
+      const winner = await findStaffReplay(sql, ctx, input.idempotencyKey);
+      if (winner) return { order: winner, replayed: true };
+    }
+    throw e;
+  }
+}
+
+async function findStaffReplay(sql: Sql, ctx: { tenantId: string; userId: string }, key: string): Promise<OrderDto | null> {
+  return withTenant(sql, ctx.tenantId, async (tx) => {
+    const [o] = await tx`SELECT id, created_by FROM orders WHERE idempotency_key = ${key}`;
+    if (!o) return null;
+    if (o.createdBy !== ctx.userId) throw conflict('Idempotency key already used');
+    return (await loadOrders(tx, { ids: [o.id] }))[0] ?? null;
+  });
+}
+
+/**
+ * Replace an order's lines before the kitchen starts cooking, with optimistic
+ * concurrency control (same version rule as status changes). Kept lines keep the
+ * price they were ordered at (a snapshot); new lines take today's menu price.
+ */
+export async function editOrder(tx: Tx, ctx: { tenantId: string; actor: Actor; actorUserId: string }, orderId: string, input: EditOrderInput): Promise<OrderDto> {
+  const [current] = await tx`SELECT id, status, version, table_id FROM orders WHERE id = ${orderId} FOR UPDATE`;
+  if (!current) throw notFound('Order');
+  const status = current.status as OrderStatus;
+  if (!canEditOrder('placed', ctx.actor)) throw forbidden('Your role cannot change an order');
+  if (current.version !== input.version) throw staleConflict((await loadOrders(tx, { ids: [orderId] }))[0]!);
+  if (!canEditOrder(status, ctx.actor)) throw new AppError(422, 'order_locked', 'The kitchen has started this order; it can no longer be changed');
+
+  const existing = await tx`SELECT id, menu_item_id, name_fa, name_en, quantity FROM order_items WHERE order_id = ${orderId}`;
+  const existingById = new Map(existing.map((l) => [l.id as string, l]));
+  const kept = input.lines.filter((l) => l.id);
+  for (const l of kept) {
+    const e = existingById.get(l.id!);
+    if (!e || e.menuItemId !== l.menuItemId) throw new AppError(422, 'unknown_line', 'A line does not belong to this order', { lineId: l.id });
+  }
+  if (new Set(kept.map((l) => l.id)).size !== kept.length) throw badRequest('A line appears twice');
+  const added = input.lines.filter((l) => !l.id);
+  const byId = await lockMenuItems(tx, input.lines.map((l) => l.menuItemId));
+  assertAvailable(byId, added.map((l) => l.menuItemId));
+
+  const keptIds = new Set(kept.map((l) => l.id!));
+  const removed = existing.filter((l) => !keptIds.has(l.id as string));
+  if (removed.length) await tx`DELETE FROM order_items WHERE id IN ${tx(removed.map((l) => l.id as string))}`;
+  for (const l of kept) await tx`UPDATE order_items SET quantity = ${l.quantity}, note = ${l.note} WHERE id = ${l.id!}`;
+  if (added.length) {
+    await tx`INSERT INTO order_items ${tx(added.map((l) => {
+      const m = byId.get(l.menuItemId)!;
+      return { tenantId: ctx.tenantId, orderId, menuItemId: m.id, nameFa: m.nameFa, nameEn: m.nameEn, unitPrice: m.price, prepMinutes: m.prepMinutes, quantity: l.quantity, note: l.note };
+    }))}`;
+  }
+
+  const lines = await tx`SELECT unit_price, prep_minutes, quantity FROM order_items WHERE order_id = ${orderId}`;
+  const total = lines.reduce((s, l) => s + Number(l.unitPrice) * (l.quantity as number), 0);
+  const tz = await tenantTimezone(tx);
+  // the work changed, so the promise changes too; for an accepted order the
+  // new features replace the training example captured at acceptance
+  const eta = await estimate(tx, lines.map((l) => ({ prepMinutes: l.prepMinutes as number, quantity: l.quantity as number })), tz, new Date(), orderId);
+  const patch: Record<string, unknown> = { total, eta_minutes: eta.minutes, eta_low: eta.low, eta_high: eta.high, eta_source: eta.source };
+  if (status === 'accepted') patch.eta_features = tx.json(eta.features as never);
+  await tx`UPDATE orders SET ${tx(patch, Object.keys(patch))}, version = version + 1, updated_at = now() WHERE id = ${orderId}`;
+
+  const summary = [
+    ...added.map((l) => `+${l.quantity} ${byId.get(l.menuItemId)!.nameEn}`),
+    ...removed.map((l) => `-${l.quantity} ${l.nameEn}`),
+    ...kept.filter((l) => existingById.get(l.id!)!.quantity !== l.quantity).map((l) => `${existingById.get(l.id!)!.nameEn} ×${existingById.get(l.id!)!.quantity}→×${l.quantity}`),
+  ].join(', ');
+  await tx`INSERT INTO order_events ${tx({
+    tenantId: ctx.tenantId, orderId, fromStatus: status, toStatus: status, actorUserId: ctx.actorUserId, actorKind: 'staff', detail: `edited: ${summary || 'notes'}`.slice(0, 500),
+  })}`;
+  await publish(tx, { tenantId: ctx.tenantId, type: 'order', orderId, tableId: current.tableId });
+  return (await loadOrders(tx, { ids: [orderId] }))[0]!;
+}
+
+export interface BillDto {
+  orderId: string;
+  orderNo: number;
+  businessDay: string;
+  restaurant: { nameFa: string; nameEn: string };
+  tableLabel: string;
+  status: OrderStatus;
+  paymentMethod: string | null;
+  placedAt: string;
+  paidAt: string | null;
+  lines: { nameFa: string; nameEn: string; quantity: number; unitPrice: number; lineTotal: number; note: string }[];
+  total: number;
+}
+
+/** The bill is built only from the order's own lines, so later menu price changes never alter it. */
+export async function getBill(tx: Tx, orderId: string): Promise<BillDto> {
+  const [o] = await loadOrders(tx, { ids: [orderId] });
+  if (!o) throw notFound('Order');
+  const [t] = await tx`SELECT name_fa, name_en FROM tenants`;
+  return {
+    orderId: o.id, orderNo: o.orderNo, businessDay: o.businessDay, restaurant: { nameFa: t!.nameFa, nameEn: t!.nameEn },
+    tableLabel: o.tableLabel, status: o.status, paymentMethod: o.paymentMethod, placedAt: o.placedAt, paidAt: o.paidAt,
+    lines: o.items.map((i) => ({ nameFa: i.nameFa, nameEn: i.nameEn, quantity: i.quantity, unitPrice: i.unitPrice, lineTotal: i.unitPrice * i.quantity, note: i.note })),
+    total: o.total,
+  };
 }
 
 async function findByIdempotencyKey(sql: Sql, ctx: { tenantId: string; guestTokenHash: string }, key: string): Promise<OrderDto | null> {
@@ -210,7 +370,7 @@ export async function loadOrders(tx: Tx, filter: { ids?: string[]; active?: bool
   const iso = (d: Date | null) => (d ? new Date(d).toISOString() : null);
   return rows.map((r) => ({
     id: r.id, orderNo: r.orderNo, businessDay: String(r.businessDay instanceof Date ? r.businessDay.toISOString().slice(0, 10) : r.businessDay),
-    status: r.status, version: r.version, tableId: r.tableId, tableLabel: r.tableLabel, total: Number(r.total), note: r.guestNote,
+    status: r.status, version: r.version, tableId: r.tableId, tableLabel: r.tableLabel, source: r.source, total: Number(r.total), note: r.guestNote,
     paymentMethod: r.paymentMethod, cancelReason: r.cancelReason,
     eta: r.etaMinutes != null ? { minutes: Number(r.etaMinutes), low: Number(r.etaLow), high: Number(r.etaHigh), source: r.etaSource } : null,
     placedAt: iso(r.placedAt)!, acceptedAt: iso(r.acceptedAt), preparingAt: iso(r.preparingAt), readyAt: iso(r.readyAt),

@@ -1,5 +1,5 @@
 .modal { border: 0; padding: 0; background: transparent; color: var(--ink-900); max-width: none; max-height: none; }
-.modal::backdrop { background: rgba(30, 36, 32, 0.35); backdrop-filter: blur(4px); }
+.modal::backdrop { background: rgba(var(--ink-rgb), 0.35); backdrop-filter: blur(4px); }
 .modal__inner { background: var(--cream-50); border: 1px solid rgba(47,93,70,0.25); box-shadow: var(--shadow-lift); padding: 22px; }
 .modal--dialog { width: min(440px, calc(100vw - 32px)); margin: auto; }
 .modal--dialog .modal__inner { border-radius: 18px; }
@@ -11,4 +11,4 @@
 .modal__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
 .modal__title { margin: 0; font-size: 24px; font-weight: 400; }
 :root[dir='rtl'] .modal__title { font-weight: 700; font-size: 22px; }
-.modal__x { width: 36px; height: 36px; border-radius: 50%; border: 1px solid rgba(30,36,32,0.25); background: transparent; color: inherit; font-size: 22px; line-height: 1; cursor: pointer; }
+.modal__x { width: 36px; height: 36px; border-radius: 50%; border: 1px solid rgba(var(--ink-rgb),0.25); background: transparent; color: inherit; font-size: 22px; line-height: 1; cursor: pointer; }

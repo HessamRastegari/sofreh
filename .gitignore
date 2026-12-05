@@ -22,3 +22,6 @@ private-assets/fonts-src/
 
 # Assessment form (private)
 Applicant Tracking System*.pdf
+
+# Walkthrough videos (large binaries): kept out of git, shipped with the web build
+public/media/walkthrough/*.mp4

@@ -20,11 +20,27 @@ Legend: **[Required]** = the assessment requires it · **[Product]** = my own pr
 **Why.** Any login step loses some guests at the table. The device secret is enough to keep each guest's orders private and cancellable only by their owner. Risk: see C3.
 
 ### P3. A human confirms every order (`placed → accepted`) [Product]
-**Why.** It stops QR abuse (a prank order from a photographed code never reaches the kitchen), lets the floor catch mistakes, and marks the exact moment the kitchen commits. That moment is also the right point to take the ETA features without leakage. Trade-off: one extra tap per order for the waiter.
+**Why.** It stops QR abuse (a prank order from a photographed code never reaches the kitchen), lets the floor catch mistakes, and marks the exact moment the kitchen commits. That moment is also the right point to take the ETA features without leakage. Trade-off: one extra tap per order for the waiter. Exception: an order a waiter enters at the table (P8) is already confirmed by a human, so it starts at `accepted`.
 
 ### P4. Record payment, don't process it [Product]
 **Decision.** "Take payment" records cash or card (the restaurant's own bank POS) and closes the order.
 **Why.** Iranian online payment requires a licensed PSP and a merchant contract. A fake gateway would be exactly the kind of non-working feature the brief forbids. Recording the method still gives the owner settled revenue by day.
+
+### P8. Waiters can also take orders at the table [Product]
+**Context.** QR ordering assumes every guest wants to use their phone. Older guests, large groups and regulars often prefer to tell the waiter, and the waiter then needs somewhere other than paper to put the order (SCOPE.md hypothesis H3).
+**Decision.** On the Floor screen, a waiter picks a table and the dishes and sends the order. It is priced by the server, idempotent per staff member, starts at `accepted` and is marked "Taken by waiter" (`orders.source = 'staff'`, `created_by`).
+**Alternatives.** QR only (simpler, but leaves those guests on paper and splits the data); a separate waiter app (more to maintain for the same screen).
+**Why.** One flow for every order means the kitchen queue, the bill and the reports are complete. Both paths share the same insert code, so pricing, sold-out checks and order numbering cannot drift apart.
+
+### P9. Orders can be changed until the kitchen starts, and kept dishes keep their price [Product]
+**Decision.** Floor staff can add, remove and change quantities while an order is `placed` or `accepted`. Once it is `preparing`, it is locked (`422 order_locked`): changing food already being cooked is a conversation, not an edit, and a lead can still cancel it. The change uses the same version rule as status changes (T4): two waiters editing at once, one wins and the other gets `409` with the latest order, so a salad added by one is never silently lost by the other's change. Kept lines keep the price they were ordered at; new lines take today's price. The ETA is re-estimated, and for an accepted order the training features are replaced, because the work changed. Each change is in the audit trail ("edited: +1 Caesar Salad, −1 Cola").
+**Why the price snapshot.** `order_items` copies the name and price at order time instead of joining to `menu_items`. That is deliberate denormalisation: an order is a financial record. If a steak was ordered at 500,000 toman and the manager raises the price to 600,000 tomorrow, the bill, the day's revenue and last month's report must still say 500,000. A normalised join would rewrite history.
+**Alternatives.** Cancel and re-order (loses the order number, the history and the kitchen's place in the queue); allow edits during cooking (the kitchen would cook something that changed under it).
+
+### P10. A cashier role that can only settle [Product]
+**Decision.** A `cashier` sees a Checkout screen: tables waiting to pay with their totals, the bill for each order, print, and record cash or card. The only move a cashier can make is `served → paid`.
+**Why.** In many restaurants the person at the till is not a waiter. Giving them a waiter account would let them accept, cancel and serve orders. Least privilege is enforced on the server (the shared state machine), not by hiding buttons.
+**Bill.** Built only from the order's own lines (P9), so a bill printed today and the same bill printed next month agree. Tax and service charge are not calculated in this version (no fiscal terminal integration, SCOPE.md §9) and the bill says so.
 
 ### P5. Persian first, English second [Owner]
 Persian (RTL) is the default; English (LTR) is one tap away. Prices are in toman, using Persian digits in Persian and Latin digits in English. Foreign guests are common in Tehran and Shiraz cafes, and staff screens must work for both languages.
@@ -83,6 +99,16 @@ Google Fonts and other foreign CDNs are slow or blocked in Iran, so everything i
 
 ### T10. Dish images generated with AI [Owner]
 The fictional restaurants needed believable photography. The images were generated once, at development time, in the Gemini web app under the product owner's account (AI_USAGE.md). They are static files: no runtime dependency, no API key.
+
+### T11. A relational database (PostgreSQL), not a document store such as MongoDB [Product]
+**Context.** Document databases are often suggested for being faster to start with and more flexible.
+**Why relational here.** The data is a set of tightly linked records: an order belongs to a table, has lines that point to menu items, events that point to staff, and a payment. Most of the important guarantees in this product are things a relational database does in one place:
+- **ACID transactions across rows.** Placing an order writes the order, its lines, its event, the next order number and a notification in one transaction; if anything fails, nothing is written. Editing an order deletes, updates and inserts lines and changes the total together.
+- **Constraints the database enforces:** composite foreign keys that keep every reference inside one restaurant, unique order numbers per day, one idempotency key per order, "a paid order has a payment method".
+- **Row-Level Security** for tenant isolation (T3), which document stores do not offer in the same form.
+- **Reporting** (revenue by day, orders by hour, top dishes, model accuracy) is plain SQL over the same data.
+**Trade-off accepted.** Schema changes need migrations (this change needed two), and the schema is less flexible than a document. For financial records that is a feature: the shape of an order cannot drift. The flexible parts that exist (ETA features, model parameters) are stored as `jsonb` inside PostgreSQL.
+**What would change the decision.** Very high write volume of loosely structured events (e.g. raw sensor or click data) would go to a separate store, not replace this one.
 
 ---
 

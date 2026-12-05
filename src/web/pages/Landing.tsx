@@ -86,7 +86,7 @@ export function Landing() {
 
   return (
     <div className="film" ref={root}>
-      <TopNav right={<Link to="/login" className="topnav__link">{t('signIn')}</Link>} />
+      <TopNav right={<><Link to="/walkthrough" className="nav-watch" data-testid="nav-watch"><span className="nav-watch__dot" aria-hidden="true" />{t('watchNav')}</Link><Link to="/login" className="topnav__link">{t('signIn')}</Link></>} />
       <div className="film-stage" aria-hidden="true" />
       <div className="film-grain" aria-hidden="true" />
 
@@ -98,7 +98,13 @@ export function Landing() {
           {still && <img className="film-still film-still--hero" src="/media/landing/hero.jpg" alt="" />}
           <div className="hero__foot fade" data-reveal>
             <p className="hero__copy">{t('landingS1Body')}</p>
-            <button className="btn btn--gold btn--lg" data-magnetic onClick={() => go('houses')}>{t('landingS1Cta')} <span aria-hidden>›</span></button>
+            <div className="hero__ctas">
+              <button className="btn btn--gold btn--lg" data-magnetic onClick={() => go('houses')}>{t('landingS1Cta')} <span aria-hidden>›</span></button>
+              <Link to="/walkthrough" className="watch-cta" data-testid="hero-watch" data-magnetic>
+                <span className="watch-cta__play"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" fill="currentColor" /></svg></span>
+                <span className="watch-cta__text"><b>{t('watchCta')}</b><small>{t('watchCtaSub')}</small></span>
+              </Link>
+            </div>
           </div>
           <div className="scroll-cue" aria-hidden="true"><span>{t('landingScroll')}</span><i /></div>
         </div>
@@ -179,6 +185,10 @@ export function Landing() {
             <p className="eyebrow fade" data-reveal>{t('landingS3Eyebrow')}</p>
             <Words as="h2" className="display houses__title" text={t('landingS3Title')} />
             <p className="houses__body fade" data-reveal>{t('landingS3Body')}</p>
+            <Link to="/walkthrough" className="watch-card" data-testid="houses-watch">
+              <span className="watch-card__thumb"><img src="/media/walkthrough/sofreh-walkthrough-fa.jpg" alt="" loading="lazy" /><span className="watch-card__play"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" fill="currentColor" /></svg></span></span>
+              <span className="watch-card__text"><b>{t('watchCardTitle')}</b><small>{t('watchCardBody')}</small></span>
+            </Link>
             <div className="houses__list">
               {demo === null && <div className="skeleton" style={{ height: 76 }} />}
               {demo?.map((r) => (

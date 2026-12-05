@@ -3,15 +3,12 @@ import { useI18n } from '../../i18n/i18n.tsx';
 import type { MessageKey } from '../../i18n/messages.ts';
 import type { Order } from '../../lib/types.ts';
 import type { OrderStatus } from '../../../shared/orderStateMachine.ts';
+import { etaProgress } from '../../lib/etaProgress.ts';
 
-/** Minutes since the kitchen accepted, against the model's promise. */
-export function etaProgress(o: Order, now: number) {
-  if (!o.eta || !o.acceptedAt) return null;
-  const elapsed = (now - new Date(o.acceptedAt).getTime()) / 60_000;
-  return { elapsed, eta: o.eta.minutes, high: o.eta.high, ratio: Math.min(1.25, elapsed / Math.max(1, o.eta.minutes)), late: elapsed > o.eta.high + 0.5 };
-}
+export { etaProgress };
 
-export function OrderCard({ order: o, now, actions, onAct, big = false }: { order: Order; now: number; actions: OrderStatus[]; onAct: (to: OrderStatus) => void; big?: boolean }) {
+
+export function OrderCard({ order: o, now, actions, onAct, big = false, extra }: { order: Order; now: number; actions: OrderStatus[]; onAct: (to: OrderStatus) => void; big?: boolean; extra?: React.ReactNode }) {
   const { t, pick, money, num, minutesAgo } = useI18n();
   const [pending, setPending] = useState<OrderStatus | null>(null);
   const p = etaProgress(o, now);
@@ -27,7 +24,7 @@ export function OrderCard({ order: o, now, actions, onAct, big = false }: { orde
       <header className="ocard__head">
         <div>
           <div className="ocard__no serif num">#{num(o.orderNo)}</div>
-          <div className="ocard__table">{t('table', { label: o.tableLabel })}</div>
+          <div className="ocard__table">{t('table', { label: o.tableLabel })}{o.source === 'staff' && <span className="ocard__src"> · {t('byStaff')}</span>}</div>
         </div>
         <div style={{ textAlign: 'end' }}>
           <span className={`chip chip--${o.status}`}>{t(`status_${o.status}` as MessageKey)}</span>
@@ -53,6 +50,7 @@ export function OrderCard({ order: o, now, actions, onAct, big = false }: { orde
       <footer className="ocard__foot">
         <span className="num ocard__total">{money(o.total)}</span>
         <div className="ocard__actions">
+          {extra}
           {actions.map((to) => (
             <button key={to} className={`btn btn--sm ${to === 'cancelled' ? 'btn--danger' : 'btn--gold'}`} disabled={!!pending} onClick={() => click(to)}>
               {pending === to ? <span className="spinner" /> : null}{t(`act_${to}` as MessageKey)}

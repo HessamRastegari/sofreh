@@ -89,11 +89,28 @@ Details: RESOURCE_CAPABILITIES.md. Image prompt examples: `PROJECT_AI_PROMPTS.md
 
 ### Human review and validation
 Nothing was accepted because it "looked right". Generated work was checked against something executable:
-- **Code:** typecheck, 50 unit and integration tests against a real PostgreSQL, 3 browser e2e tests plus a screen tour in Chrome, and a 46-scenario black-box suite run against the deployed site. Mutation check: the optimistic-lock condition was deliberately broken to confirm the concurrency test fails.
+- **Code:** typecheck, 97 unit and integration tests against a real PostgreSQL, 11 browser e2e tests plus a screen tour in Chrome, and a 50-scenario black-box suite run against the deployed site. Mutation check: the optimistic-lock conditions were deliberately broken to confirm the concurrency tests fail.
 - **Security:** RBAC, tenant isolation (through the API and directly against the database role), CSRF, user enumeration, rate limits, and secrets in logs are all exercised by tests. Final testing against the live site found a real rate-limit bypass (forged `X-Forwarded-For`). It was fixed with regression tests (DECISIONS.md M5).
 - **UI:** screenshots of every screen in both languages and on a phone viewport were reviewed (`tests/e2e/screens.spec.ts`). This caught English mode rendering Persian digits, which was fixed.
 - **Images:** reviewed one by one for matching the dish, no text or logos, no people.
 - **Product decisions** (scope, guest model, payment handling) were explained to the product owner, and the ones that were theirs to make were asked about rather than assumed.
+
+### What review changed: concrete corrections
+Being transparent means saying who did what. All code was written through Claude Code; the product owner's part was the requirements, reviewing what was built, rejecting what was wrong, and accepting what was right. No part is claimed as hand-written. These are real cases where generated work was wrong or not good enough and was changed after review or testing:
+
+| What was generated | What was wrong | How it was caught | What changed |
+|---|---|---|---|
+| Proxy setting `trustProxy: true` | A forged `X-Forwarded-For` header reset the login rate limit | Black-box test suite against the live site | Trust exactly one hop; regression tests (DECISIONS.md M5) |
+| Global rate limit | It counted static files, so a page that loaded many images got HTTP 429 | Using the page in the browser | Rate limit applies to `/api` only; integration test |
+| English-mode font | Digits and `%` were drawn in Persian form | Screen tour screenshots | Separate Latin face with a `unicode-range` |
+| Font delivery | The licensed font files could be downloaded directly | Product owner's review | Subset WOFF2 behind a route that refuses direct download |
+| Gold-flake background | Drawn as a small 300×150 box in a corner | Product owner's visual review | Canvas sized to its container |
+| Landing page visuals | Three versions (procedural 3D food, photo layers, video scrub) | Product owner rejected each as not good enough | Fourth version accepted, with realistic textures |
+| Bill screen (Persian) | The `·` separator looks like the Persian zero `۰`, so "Table 7 · #1" read as a number | Screenshot review | Separators replaced with spacing |
+| Order composer | The total and send button overlapped the note field | Screenshot review | Layout fixed before release |
+| Scope after the first submission | Waiters could not enter orders, orders could not be changed, no cashier role, problems stated as facts | Product owner re-reviewed the product against the assessment's evaluation points | Added P8–P10 and T11 (DECISIONS.md) and the hypotheses in SCOPE.md §1 |
+
+The concurrency rules were also checked by mutation: the version condition on status changes and on order edits was deliberately removed, and the race tests failed both times.
 
 ### Considerations
 - No credentials were put in source, history or logs. The Cloudflare token was used only for the tunnel and DNS of this one subdomain, and is stored outside the repository.

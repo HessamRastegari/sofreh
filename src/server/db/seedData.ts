@@ -26,7 +26,7 @@ export interface SeedTenant {
   emailDomain: string;
   tables: number;
   dailyOrders: [number, number];
-  staff: { role: 'owner' | 'manager' | 'waiter' | 'kitchen'; nameFa: string; local: string }[];
+  staff: { role: 'owner' | 'manager' | 'waiter' | 'kitchen' | 'cashier'; nameFa: string; local: string }[];
   categories: SeedCategory[];
 }
 
@@ -48,6 +48,7 @@ export const SEED_TENANTS: SeedTenant[] = [
       { role: 'waiter', nameFa: 'آرش نیک‌نام', local: 'waiter' },
       { role: 'waiter', nameFa: 'مهسا کریمی', local: 'waiter2' },
       { role: 'kitchen', nameFa: 'سرآشپز بهرام', local: 'kitchen' },
+      { role: 'cashier', nameFa: 'پریسا رحیمی', local: 'cashier' },
     ],
     categories: [
       {
@@ -108,6 +109,7 @@ export const SEED_TENANTS: SeedTenant[] = [
       { role: 'owner', nameFa: 'سارا پارسا', local: 'owner' },
       { role: 'waiter', nameFa: 'رضا شیرازی', local: 'waiter' },
       { role: 'kitchen', nameFa: 'لیلا امینی', local: 'kitchen' },
+      { role: 'cashier', nameFa: 'امید فرهادی', local: 'cashier' },
     ],
     categories: [
       {

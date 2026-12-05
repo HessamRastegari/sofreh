@@ -100,7 +100,7 @@ async function main() {
     expect(a.body.error.code === b.body.error.code && a.body.error.message === b.body.error.message, 'responses differ (user enumeration)');
   });
   await scenario('every demo account logs in; cookie is HttpOnly, Secure, SameSite', async () => {
-    const accounts = ['owner', 'manager', 'waiter', 'waiter2', 'kitchen'].map((r) => `${r}@zarrin.example`).concat(['owner', 'waiter', 'kitchen'].map((r) => `${r}@naranj.example`));
+    const accounts = ['owner', 'manager', 'waiter', 'waiter2', 'kitchen', 'cashier'].map((r) => `${r}@zarrin.example`).concat(['owner', 'waiter', 'kitchen', 'cashier'].map((r) => `${r}@naranj.example`));
     for (const email of accounts) sessions[email] = await login(email, pw());
     const r = await loginRaw('waiter@zarrin.example', pw());
     eq(r, 200, 'login for cookie check');
@@ -300,6 +300,57 @@ async function main() {
     expect(t.body.tables.length > 0 && t.body.tables[0].url.startsWith(ORIGIN), 'table urls');
     const q = await call('GET', `/api/tables/${t.body.tables[0].id}/qr.svg`, { cookie: M() }); eq(q, 200, 'qr');
     expect(String(q.body).includes('<svg'), 'not svg');
+  });
+
+  console.log('\nWaiter orders, order changes and checkout');
+  let staffOrder: any;
+  await scenario('a waiter enters an order for a table: priced by the server, straight to the kitchen, idempotent', async () => {
+    const tables = await call('GET', '/api/floor/tables', { cookie: W() }); eq(tables, 200, 'floor tables');
+    eq(await call('GET', '/api/floor/tables', { cookie: K() }), 403, 'kitchen floor tables');
+    const t = tables.body.tables[tables.body.tables.length - 1];
+    const items = menuZ.items.filter((i: any) => i.available);
+    const body = { tableId: t.id, idempotencyKey: key(), items: [{ menuItemId: items[0].id, quantity: 2, price: 1 }, { menuItemId: items[1].id, quantity: 1 }] };
+    const r = await call('POST', '/api/orders', { cookie: W(), body }); eq(r, 201, 'staff order');
+    staffOrder = r.body.order;
+    expect(staffOrder.status === 'accepted' && staffOrder.source === 'staff', `status ${staffOrder.status} source ${staffOrder.source}`);
+    expect(staffOrder.total === items[0].price * 2 + items[1].price, 'total not from the database');
+    const again = await call('POST', '/api/orders', { cookie: W(), body }); eq(again, 200, 'replay');
+    expect(again.body.order.id === staffOrder.id, 'replay created a second order');
+    for (const c of [K(), sessions['cashier@zarrin.example']]) eq(await call('POST', '/api/orders', { cookie: c, body: { ...body, idempotencyKey: key() } }), 403, 'non-floor role');
+  });
+  await scenario('two waiters change the same order at once: one wins, the other gets 409 with the latest order', async () => {
+    const lines = staffOrder.items.map((l: any) => ({ id: l.id, menuItemId: l.menuItemId, quantity: l.quantity }));
+    const extra = menuZ.items.filter((i: any) => i.available)[2];
+    const [a, b] = await Promise.all([
+      call('POST', `/api/orders/${staffOrder.id}/items`, { cookie: W(), body: { version: staffOrder.version, lines: [...lines, { menuItemId: extra.id, quantity: 1 }] } }),
+      call('POST', `/api/orders/${staffOrder.id}/items`, { cookie: sessions['waiter2@zarrin.example'], body: { version: staffOrder.version, lines: lines.slice(0, 1) } }),
+    ]);
+    expect([a.status, b.status].sort().join() === '200,409', `got ${a.status}/${b.status}`);
+    const loser = a.status === 409 ? a : b;
+    expect(loser.body.error.code === 'stale_order' && loser.body.error.details.current.version === staffOrder.version + 1, 'loser not given the latest order');
+    staffOrder = (a.status === 200 ? a : b).body.order;
+    const kept = staffOrder.items[0];
+    expect(kept.unitPrice > 0, 'line price missing');
+  });
+  await scenario('an order is locked once the kitchen starts; the kitchen cannot change orders', async () => {
+    const lines = staffOrder.items.map((l: any) => ({ id: l.id, menuItemId: l.menuItemId, quantity: l.quantity }));
+    eq(await call('POST', `/api/orders/${staffOrder.id}/items`, { cookie: K(), body: { version: staffOrder.version, lines } }), 403, 'kitchen edit');
+    let r = await call('POST', `/api/orders/${staffOrder.id}/transition`, { cookie: K(), body: { to: 'preparing', version: staffOrder.version } }); eq(r, 200, 'preparing');
+    staffOrder = r.body.order;
+    const late = await call('POST', `/api/orders/${staffOrder.id}/items`, { cookie: W(), body: { version: staffOrder.version, lines } });
+    eq(late, 422, 'edit while cooking'); expect(late.body.error.code === 'order_locked', 'wrong code');
+    r = await call('POST', `/api/orders/${staffOrder.id}/transition`, { cookie: K(), body: { to: 'ready', version: staffOrder.version } }); eq(r, 200, 'ready');
+    r = await call('POST', `/api/orders/${staffOrder.id}/transition`, { cookie: W(), body: { to: 'served', version: r.body.order.version } }); eq(r, 200, 'served');
+    staffOrder = r.body.order;
+  });
+  await scenario('the cashier sees the bill from the order\'s own prices and takes payment, and can do nothing else', async () => {
+    const C = sessions['cashier@zarrin.example'];
+    const bill = await call('GET', `/api/orders/${staffOrder.id}/bill`, { cookie: C }); eq(bill, 200, 'bill');
+    expect(bill.body.bill.total === staffOrder.total && bill.body.bill.lines.reduce((s: number, l: any) => s + l.lineTotal, 0) === staffOrder.total, 'bill does not add up');
+    eq(await call('GET', `/api/orders/${staffOrder.id}/bill`, { cookie: sessions['cashier@naranj.example'] }), 404, 'other restaurant bill');
+    eq(await call('GET', '/api/insights', { cookie: C }), 403, 'cashier insights');
+    const paid = await call('POST', `/api/orders/${staffOrder.id}/transition`, { cookie: C, body: { to: 'paid', version: staffOrder.version, paymentMethod: 'card' } });
+    eq(paid, 200, 'cashier payment'); expect(paid.body.order.status === 'paid', 'not paid');
   });
 
   console.log('\nTenant isolation (two restaurants)');

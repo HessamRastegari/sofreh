@@ -6,8 +6,8 @@ import { useI18n } from '../i18n/i18n.tsx';
 import { api, ApiError } from '../lib/api.ts';
 
 const DEMO_ACCOUNTS = [
-  ['owner@zarrin.example', 'role_owner'], ['manager@zarrin.example', 'role_manager'], ['waiter@zarrin.example', 'role_waiter'], ['kitchen@zarrin.example', 'role_kitchen'],
-  ['owner@naranj.example', 'role_owner'], ['waiter@naranj.example', 'role_waiter'], ['kitchen@naranj.example', 'role_kitchen'],
+  ['owner@zarrin.example', 'role_owner'], ['manager@zarrin.example', 'role_manager'], ['waiter@zarrin.example', 'role_waiter'], ['kitchen@zarrin.example', 'role_kitchen'], ['cashier@zarrin.example', 'role_cashier'],
+  ['owner@naranj.example', 'role_owner'], ['waiter@naranj.example', 'role_waiter'], ['kitchen@naranj.example', 'role_kitchen'], ['cashier@naranj.example', 'role_cashier'],
 ] as const;
 
 export function Login() {
@@ -39,15 +39,18 @@ export function Login() {
   };
 
   return (
-    <main className="surface-ox" style={{ minHeight: '100svh', position: 'relative', overflow: 'hidden' }}>
-      <GoldFlakes count={26} />
-      <TopNav />
-      <div className="container" style={{ position: 'relative', zIndex: 3, display: 'grid', gap: 40, paddingTop: 'calc(var(--nav-h) + 8svh)', paddingBottom: 60, gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 380px), 1fr))', alignItems: 'start' }}>
-        <div>
+    <main className="login">
+      <TopNav solid />
+      <div className="login__media">
+        <img src="/media/landing/hero.jpg" alt="" />
+        <GoldFlakes count={12} />
+        <div className="login__quote">
           <p className="eyebrow">{t('loginEyebrow')}</p>
-          <h1 className="display display--rose" style={{ fontSize: 'clamp(56px, 9vw, 130px)' }}>{t('loginTitle')}</h1>
+          <h1 className="display login__title">{t('loginTitle')}</h1>
         </div>
-        <form onSubmit={submit} style={{ display: 'grid', gap: 16, maxWidth: 440 }} noValidate>
+      </div>
+      <div className="login__panel">
+        <form onSubmit={submit} className="login__form" noValidate>
           <div className="field">
             <label htmlFor="email">{t('email')}</label>
             <input id="email" className="input" type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} dir="ltr" />
@@ -56,15 +59,16 @@ export function Login() {
             <label htmlFor="password">{t('password')}</label>
             <input id="password" className="input" type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} dir="ltr" />
           </div>
-          {error && <p role="alert" style={{ margin: 0, color: '#f4b4b9' }}>{error}</p>}
-          <button className="btn btn--gold btn--lg" disabled={busy || !email || !password}>{busy ? <span className="spinner" /> : null}{t('loginSubmit')}</button>
+          {error && <p role="alert" className="login__error">{error}</p>}
+          <button className="btn btn--gold btn--lg btn--block" disabled={busy || !email || !password}>{busy ? <span className="spinner" /> : null}{t('loginSubmit')}</button>
           {demo && (
-            <details style={{ marginTop: 8 }}>
-              <summary className="eyebrow" style={{ cursor: 'pointer' }}>{t('loginDemo', { pw: demo })}</summary>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
+            <details className="login__demo">
+              <summary>{t('loginDemo', { pw: demo })}</summary>
+              <div className="login__accounts">
                 {DEMO_ACCOUNTS.map(([e, role]) => (
-                  <button type="button" key={e} className="btn btn--sm btn--ghost-light" style={{ textTransform: 'none', letterSpacing: 0 }} onClick={() => { setEmail(e); setPassword(demo); }} dir="ltr">
-                    {e.split('@')[1]!.split('.')[0]} · {t(role)}
+                  <button type="button" key={e} className="login__account" onClick={() => { setEmail(e); setPassword(demo); }}>
+                    <span dir="ltr">{e.split('@')[1]!.split('.')[0]}</span>
+                    <span>{t(role)}</span>
                   </button>
                 ))}
               </div>

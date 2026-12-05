@@ -13,6 +13,18 @@ The brief describes Iranian cafes and restaurants whose work is split across pri
 
 Each of these comes from the same gap: **the order never becomes data**. Once it does, menus, kitchen flow, payment status and reporting all become possible.
 
+**These are hypotheses, not findings.** They come from the brief and from how restaurants generally work. No waiters, cooks, cashiers or owners were interviewed for this assessment, and no real order data was available. Stated as hypotheses to test:
+
+| # | Hypothesis | How we would test it |
+|---|---|---|
+| H1 | At peak times, orders are lost or misread between the floor, the kitchen and the till | Shadow two services; count orders re-made, sent back or missing from the bill |
+| H2 | Guests in Iranian cafes will order from their own phone if it is faster than waiting | Share of orders placed by QR vs. by a waiter in the first month |
+| H3 | Some guests will still prefer to order through a waiter (older guests, large groups, regulars) | Same metric; interviews with waiters. This is why waiters can also enter orders |
+| H4 | "How long?" is a frequent question, and a better estimate reduces complaints | Live ETA accuracy (already measured on the Insights page) and count of "where is my food" calls |
+| H5 | Owners would pay for a reliable record of what was ordered and how long it took | Pricing interviews with 10 owners before building more reporting |
+
+The product is built so that each hypothesis can be checked from its own data once it runs in a real restaurant.
+
 ## 2. Product vision
 
 > Every order in the restaurant is captured digitally at the table, flows through the kitchen as a live ticket, and is settled and recorded, giving guests a reliable wait time and owners a true picture of their service.
@@ -28,9 +40,10 @@ Each of these comes from the same gap: **the order never becomes data**. Once it
 | User | Account | Responsibilities in the product |
 |---|---|---|
 | Guest | none (table QR + device secret) | browse, order, track, cancel before confirmation, call waiter, ask for bill |
-| Waiter | `waiter` | accept/cancel new orders, serve, take payment (cash/card), resolve service calls |
+| Waiter | `waiter` | take an order at the table for guests who don't use the QR code, change an order before the kitchen starts, accept/cancel new orders, serve, take payment (cash/card), resolve service calls |
+| Cashier | `cashier` | see every table waiting to pay, show or print the bill, record payment (cash/card). Nothing else |
 | Kitchen | `kitchen` | start cooking, mark ready, mark dishes sold out / back |
-| Manager | `manager` | everything a waiter and kitchen can do, plus menu prices/prep times, tables and QR codes, insights, retraining the model, cancelling food already cooking |
+| Manager | `manager` | everything a waiter, cashier and kitchen can do, plus menu prices/prep times, tables and QR codes, insights, retraining the model, cancelling food already cooking |
 | Owner | `owner` | same as manager (kept separate so the two can diverge later, e.g. billing and staff management) |
 
 ## 4. Product directions considered
@@ -63,7 +76,10 @@ Guests and staff both need an answer to "how long?", and the answer depends on t
 
 **Staff**
 - Sign in / sign out, role-aware navigation
-- **Floor** (waiter, manager, owner): columns New / In the kitchen / Ready to serve / At the table; accept, cancel with reason, served, take payment (cash or card POS); service-call banner with "done"
+- **Floor** (waiter, manager, owner): columns New / In the kitchen / Ready to serve / At the table; accept, cancel with reason, served, take payment (cash or card POS) from the bill; service-call banner with "done"
+- **New order at the table** (waiter, manager, owner): pick a table (with how many orders are open at each), pick dishes by category, add a note, send. The order goes straight to the kitchen, because the waiter is the human who confirms it. Marked "Taken by waiter"
+- **Change an order** (waiter, manager, owner) while it is *placed* or *accepted*: add, remove or change quantities. Kept dishes keep the price they were ordered at; added dishes take today's price. Locked once the kitchen starts cooking. Two waiters changing the same order at once: one wins, the other is told and sees the latest version
+- **Checkout** (cashier, manager, owner): tables waiting to pay with their totals, the bill for each order (from the order's own prices), print, record cash or card
 - **Kitchen** (kitchen, manager, owner): Waiting to start / On the pass; start cooking, mark ready; per-ticket progress against the ML ETA
 - **Menu** (all staff read; kitchen may toggle availability only; manager and owner may change price and prep time)
 - **Tables** (manager, owner): QR code for each table (SVG), open the table page, replace a leaked code (the old link stops working immediately)
@@ -78,7 +94,7 @@ Guests and staff both need an answer to "how long?", and the answer depends on t
 - Full audit trail of order events (who, from, to, when, reason)
 - Licensed font delivered as a subset WOFF2 to our own pages only (direct download and hotlinking refused)
 - Rate limits, CSRF origin check, security headers (CSP, HSTS, frame-ancestors none), HTTPS redirect, secrets kept out of logs
-- Reproducible seed: 2 restaurants, 27 dishes, 20 tables, 8 staff, 45 days of simulated history, trained models
+- Reproducible seed: 2 restaurants, 27 dishes, 20 tables, 10 staff, 45 days of simulated history, trained models
 
 ## 7. Primary workflow (the one that must never break)
 
@@ -88,6 +104,8 @@ Guests and staff both need an answer to "how long?", and the answer depends on t
 4. Kitchen starts cooking, then marks ready. The guest sees each step, and the waiter sees it in "Ready to serve".
 5. Waiter marks it served, then takes payment by cash or card. The order leaves the board and the guest sees "paid".
 6. The completed order becomes a training example. After 25 new ones the model retrains automatically, and it is activated only if it beats the baseline.
+
+**Second path: the waiter takes the order.** For guests who don't scan the code, the waiter picks the table and the dishes on the Floor screen and sends it. It starts at step 3 (confirmed), and the rest is the same. A cashier can settle step 5 from the Checkout screen.
 
 ## 8. Acceptance criteria
 
@@ -109,6 +127,9 @@ Each criterion has an automated check. TESTING.md maps the checks to tests.
 | A12 | Wrong password and unknown email look identical. Login is rate limited, and spoofing `X-Forwarded-For` doesn't bypass it |
 | A13 | The deployed site is HTTPS-only, with HTTP redirected |
 | A14 | The whole UI works in Persian (RTL) and English (LTR), on desktop and phone |
+| A15 | A waiter can enter an order for a table; it is priced by the server, goes straight to the kitchen, is idempotent, and only floor staff can do it |
+| A16 | An order can be changed only before cooking starts and only by floor staff; two simultaneous changes never overwrite each other silently (one gets 409 with the latest order); kept lines keep their original price |
+| A17 | A cashier can only see bills and take payment; a bill is built from the order's own prices, and another restaurant's bill is not visible |
 
 ## 9. Explicitly out of scope
 

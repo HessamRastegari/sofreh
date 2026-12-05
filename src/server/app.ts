@@ -77,7 +77,12 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   }
 
   await app.register(cookie);
-  await app.register(rateLimit, { global: true, max: 600 * deps.config.RATE_LIMIT_FACTOR, timeWindow: '1 minute' });
+  // Global limit is for the API; the page's own static files must not use it up.
+  // Per-route limits (login, orders) still apply.
+  await app.register(rateLimit, {
+    global: true, max: 600 * deps.config.RATE_LIMIT_FACTOR, timeWindow: '1 minute',
+    allowList: (req) => !req.url.startsWith('/api/'),
+  });
 
   // CSRF defence for cookie-authenticated writes: SameSite=Lax cookie + Origin check.
   const allowedOrigin = new URL(deps.config.PUBLIC_ORIGIN).origin;

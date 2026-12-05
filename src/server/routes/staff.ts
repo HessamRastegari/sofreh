@@ -3,10 +3,11 @@ import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { one, withTenant } from '../db/client.ts';
 import { requireRole, requireStaff } from '../lib/auth.ts';
-import { notFound } from '../lib/errors.ts';
+import { forbidden, notFound } from '../lib/errors.ts';
 import { publish } from '../lib/events.ts';
 import { streamEvents } from '../lib/sse.ts';
-import { loadOrders, transitionOrder, transitionSchema } from '../services/orders.ts';
+import { editOrder, editOrderSchema, getBill, loadOrders, placeStaffOrder, staffOrderSchema, transitionOrder, transitionSchema } from '../services/orders.ts';
+import { canPlaceStaffOrder } from '../../shared/orderStateMachine.ts';
 import { explainEta, retrain, shouldAutoRetrain } from '../services/eta.ts';
 
 const idParam = z.object({ id: z.string().uuid() });
@@ -38,6 +39,39 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
       const explanation = f?.etaFeatures ? await explainEta(tx, f.etaFeatures) : null;
       return { order, events, eta: { features: f?.etaFeatures ?? null, contributions: explanation } };
     });
+  });
+
+  // Tables for the waiter's "new order" picker, with how many orders are open at each.
+  app.get('/floor/tables', async (req) => {
+    const s = requireRole(req, 'owner', 'manager', 'waiter');
+    return withTenant(sql, s.tenantId, async (tx) => ({
+      tables: (await tx`
+        SELECT t.id, t.label, t.seats,
+               (SELECT count(*)::int FROM orders o WHERE o.table_id = t.id AND o.status IN ('placed','accepted','preparing','ready','served')) AS open_orders
+          FROM dining_tables t WHERE t.active ORDER BY length(t.label), t.label`),
+    }));
+  });
+
+  app.post('/orders', { config: { rateLimit: { max: 60 * config.RATE_LIMIT_FACTOR, timeWindow: '1 minute' } } }, async (req, reply) => {
+    const s = requireStaff(req);
+    if (!canPlaceStaffOrder(s.role)) throw forbidden('Your role cannot take orders');
+    const input = staffOrderSchema.parse(req.body);
+    const { order, replayed } = await placeStaffOrder(sql, { tenantId: s.tenantId, userId: s.userId, role: s.role }, input);
+    return reply.code(replayed ? 200 : 201).send({ order });
+  });
+
+  app.post('/orders/:id/items', async (req) => {
+    const s = requireStaff(req);
+    const { id } = idParam.parse(req.params);
+    const input = editOrderSchema.parse(req.body);
+    const order = await withTenant(sql, s.tenantId, (tx) => editOrder(tx, { tenantId: s.tenantId, actor: s.role, actorUserId: s.userId }, id, input));
+    return { order };
+  });
+
+  app.get('/orders/:id/bill', async (req) => {
+    const s = requireRole(req, 'owner', 'manager', 'waiter', 'cashier');
+    const { id } = idParam.parse(req.params);
+    return withTenant(sql, s.tenantId, async (tx) => ({ bill: await getBill(tx, id) }));
   });
 
   app.post('/orders/:id/transition', async (req) => {

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { bunTexture, crustTexture, interiorTexture, noiseTexture, rng } from './textures.ts';
+import { bunBottomTexture, bunTopTexture, cheeseTexture, crustTexture, interiorTexture, lettuceTexture, noiseTexture, pattyTexture, rng, tomatoFaceTexture } from './textures.ts';
 import { sliceLayout, stackLayout } from './motion.ts';
 
 /* ------------------------------------------------------------------ steak */
@@ -157,8 +157,14 @@ export function makeKnife(): THREE.Group {
 
 /* ------------------------------------------------------------------ burger */
 
+/** Rounds a coarse profile into a smooth curve (more points, same ends) for the lathe. */
+function smoothProfile(pts: [number, number][]): THREE.Vector2[] {
+  const curve = new THREE.SplineCurve(pts.map(([x, y]) => new THREE.Vector2(x, y)));
+  return curve.getPoints(pts.length * 8);
+}
+
 function lathe(profilePts: [number, number][], h: number, mat: THREE.Material): THREE.Mesh {
-  const geo = new THREE.LatheGeometry(profilePts.map(([x, y]) => new THREE.Vector2(x, y)), 64);
+  const geo = new THREE.LatheGeometry(smoothProfile(profilePts), 96);
   geo.translate(0, -h / 2, 0);
   const m = new THREE.Mesh(geo, mat);
   m.castShadow = true; m.receiveShadow = true;
@@ -168,16 +174,19 @@ function lathe(profilePts: [number, number][], h: number, mat: THREE.Material): 
 export interface Burger { group: THREE.Group; layers: THREE.Object3D[]; setOpen(t: number, time: number): void }
 
 export function makeBurger(): Burger {
-  const bun = bunTexture();
-  const bunMat = new THREE.MeshPhysicalMaterial({ map: bun, roughness: 0.55, clearcoat: 0.25, clearcoatRoughness: 0.5, sheen: 0.6, sheenColor: new THREE.Color('#f0c27a') });
+  const bunMat = (map: THREE.Texture) => new THREE.MeshPhysicalMaterial({
+    map, bumpMap: map, bumpScale: 0.8, roughness: 0.58, clearcoat: 0.3, clearcoatRoughness: 0.42, envMapIntensity: 0.7,
+    sheen: 0.15, sheenRoughness: 0.7, sheenColor: new THREE.Color('#e0a860'),
+  });
 
   const heights = [0.27, 0.3, 0.05, 0.09, 0.08, 0.57];
 
-  const bottom = lathe([[0, 0], [0.86, 0], [0.95, 0.04], [0.99, 0.13], [0.95, 0.23], [0.82, 0.27], [0, 0.27]], heights[0]!, bunMat);
+  const bottom = lathe([[0, 0], [0.86, 0], [0.95, 0.04], [0.99, 0.13], [0.95, 0.23], [0.82, 0.27], [0, 0.27]], heights[0]!, bunMat(bunBottomTexture()));
 
-  const pattyTex = noiseTexture(31, '#3b2215', ['#22120a', '#5a341f', '#6b4128', '#170b05', '#8c5a34'], 3200, 4);
-  const patty = lathe([[0, 0], [0.9, 0], [1.0, 0.05], [1.03, 0.15], [0.99, 0.25], [0.9, 0.3], [0, 0.3]], heights[1]!,
-    new THREE.MeshPhysicalMaterial({ map: pattyTex, bumpMap: pattyTex, bumpScale: 3, roughness: 0.7, clearcoat: 0.3, clearcoatRoughness: 0.4 }));
+  const pattyTex = pattyTexture();
+  pattyTex.repeat.set(3, 1);
+  const patty = lathe([[0, 0], [0.3, 0], [0.6, 0], [0.9, 0], [1.0, 0.05], [1.03, 0.15], [0.99, 0.25], [0.9, 0.3], [0.6, 0.302], [0.3, 0.303], [0, 0.3]], heights[1]!,
+    new THREE.MeshPhysicalMaterial({ map: pattyTex, bumpMap: pattyTex, bumpScale: 4, roughness: 0.62, clearcoat: 0.55, clearcoatRoughness: 0.28 }));
 
   // cheese: a square slice laid diagonally whose corners melt down over the patty
   const cg = new THREE.PlaneGeometry(1.72, 1.72, 32, 32);
@@ -188,11 +197,11 @@ export function makeBurger(): Burger {
     if (d > 0.8) cp.setY(i, -((d - 0.8) ** 2) * 0.55 - (d - 0.8) * 0.08);
   }
   cg.computeVertexNormals();
-  const cheese = new THREE.Mesh(cg, new THREE.MeshPhysicalMaterial({ color: '#f0a828', roughness: 0.42, clearcoat: 0.25, side: THREE.DoubleSide }));
+  const cheese = new THREE.Mesh(cg, new THREE.MeshPhysicalMaterial({ map: cheeseTexture(), roughness: 0.4, clearcoat: 0.25, clearcoatRoughness: 0.35, envMapIntensity: 0.6, emissive: '#7a3800', emissiveIntensity: 0.12, side: THREE.DoubleSide }));
   cheese.castShadow = true; cheese.receiveShadow = true;
 
   // lettuce: frilly disc
-  const lg = new THREE.RingGeometry(0.001, 1.16, 96, 8);
+  const lg = new THREE.RingGeometry(0.001, 1.16, 192, 16);
   lg.rotateX(-Math.PI / 2);
   const lp = lg.attributes.position as THREE.BufferAttribute;
   for (let i = 0; i < lp.count; i++) {
@@ -202,26 +211,27 @@ export function makeBurger(): Burger {
     lp.setXYZ(i, x * rr, (Math.sin(a * 9) * 0.06 + Math.sin(a * 23) * 0.025) * d ** 2, z * rr);
   }
   lg.computeVertexNormals();
-  const lettuceTex = noiseTexture(41, '#4f9a33', ['#6fb648', '#3b7d24', '#8fcb62', '#2e6a1c'], 1800, 6);
-  const lettuce = new THREE.Mesh(lg, new THREE.MeshStandardMaterial({ map: lettuceTex, roughness: 0.62, side: THREE.DoubleSide }));
+  const lettuceTex = lettuceTexture();
+  const lettuce = new THREE.Mesh(lg, new THREE.MeshPhysicalMaterial({ map: lettuceTex, bumpMap: lettuceTex, bumpScale: 1.2, roughness: 0.5, clearcoat: 0.2, clearcoatRoughness: 0.4, envMapIntensity: 0.6, side: THREE.DoubleSide }));
   lettuce.castShadow = true; lettuce.receiveShadow = true;
 
   // tomato: three slices
   const tomato = new THREE.Group();
   const tomatoMat = new THREE.MeshPhysicalMaterial({ color: '#d33a2c', roughness: 0.3, clearcoat: 0.9, clearcoatRoughness: 0.1, transmission: 0.05 });
-  const tomatoCore = new THREE.MeshStandardMaterial({ color: '#dd4a33', roughness: 0.45 });
+  const tomatoCore = new THREE.MeshPhysicalMaterial({ map: tomatoFaceTexture(), color: '#a8a8a8', roughness: 0.6, specularIntensity: 0.35, envMapIntensity: 0.35 });
   for (const [x, z] of [[-0.42, 0.2], [0.45, 0.12], [0, -0.45]] as const) {
-    const t = new THREE.Mesh(new THREE.CylinderGeometry(0.44, 0.44, 0.1, 40), [tomatoMat, tomatoCore, tomatoCore]);
+    const t = new THREE.Mesh(new THREE.CylinderGeometry(0.44, 0.44, 0.1, 64), [tomatoMat, tomatoCore, tomatoCore]);
     t.position.set(x, 0, z); t.castShadow = true;
     tomato.add(t);
   }
 
-  const top = lathe([[0, 0], [0.92, 0], [0.99, 0.05], [0.99, 0.18], [0.88, 0.36], [0.64, 0.49], [0.33, 0.56], [0, 0.57]], heights[5]!, bunMat);
+  const top = lathe([[0, 0], [0.92, 0], [0.99, 0.05], [0.99, 0.18], [0.88, 0.36], [0.64, 0.49], [0.33, 0.56], [0, 0.57]], heights[5]!, bunMat(bunTopTexture()));
   // sesame on the crown
-  const seeds = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 8, 6), new THREE.MeshStandardMaterial({ color: '#f7e7c1', roughness: 0.6 }), 80);
+  const SEEDS = 150;
+  const seeds = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 10, 8), new THREE.MeshPhysicalMaterial({ color: '#f5e3b8', roughness: 0.45, clearcoat: 0.4 }), SEEDS);
   const r = rng(77), m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
-  for (let i = 0; i < 80; i++) {
-    const a = r() * Math.PI * 2, rr = Math.sqrt(r()) * 0.8;
+  for (let i = 0; i < SEEDS; i++) {
+    const a = r() * Math.PI * 2, rr = Math.sqrt(r()) * 0.82;
     const y = 0.57 * Math.sqrt(Math.max(0, 1 - (rr / 0.99) ** 2)) - heights[5]! / 2;
     const n = new THREE.Vector3(Math.cos(a) * rr, 0.6, Math.sin(a) * rr).normalize();
     q.setFromUnitVectors(up, n).multiply(new THREE.Quaternion().setFromAxisAngle(up, r() * Math.PI));

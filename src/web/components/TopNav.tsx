@@ -2,8 +2,9 @@ import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import { LangToggle, useI18n } from '../i18n/i18n.tsx';
 import { Monogram } from './States.tsx';
+import { ThemeToggle } from './ThemeToggle.tsx';
 
-export function TopNav({ tone = 'light', solid = false, title, right }: { tone?: 'light' | 'dark'; solid?: boolean; title?: string; right?: ReactNode }) {
+export function TopNav({ tone = 'light', solid = false, title, right}: { tone?: 'light' | 'dark'; solid?: boolean; title?: string; right?: ReactNode }) {
   const { t } = useI18n();
   return (
     <header className={`topnav ${solid ? 'topnav--solid' : ''} ${tone === 'dark' ? 'topnav--cream' : ''}`}>
@@ -14,6 +15,7 @@ export function TopNav({ tone = 'light', solid = false, title, right }: { tone?:
       </Link>
       <nav className="topnav__links">
         {right}
+        <ThemeToggle />
         <LangToggle />
       </nav>
     </header>

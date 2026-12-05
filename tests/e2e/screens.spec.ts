@@ -108,4 +108,34 @@ test('screen tour', async ({ browser, request }) => {
   await wf.goto('/app/floor');
   await wf.waitForTimeout(800);
   await shot(wf, '15-floor-fa');
+
+  // waiter takes an order at the table, then changes it
+  await w.goto('/app/floor');
+  await w.getByTestId('new-order').click();
+  await w.getByTestId('pick-table-4').click();
+  await w.getByTestId('compose-Filet Mignon').getByRole('button', { name: '+' }).click();
+  await w.getByTestId('compose-Wagyu Burger').getByRole('button', { name: '+' }).click();
+  await w.waitForTimeout(400);
+  await shot(w, '16-waiter-new-order-en');
+  await w.getByTestId('compose-submit').click();
+  const card = w.locator('.ocard', { hasText: 'Table 4' }).filter({ hasText: 'Taken by waiter' }).first();
+  await expect(card).toBeVisible();
+  await card.getByRole('button', { name: 'Change' }).click();
+  await w.getByTestId('compose-Wagyu Burger').getByRole('button', { name: '+' }).click();
+  await w.waitForTimeout(400);
+  await shot(w, '17-waiter-change-order-en');
+  await w.keyboard.press('Escape');
+
+  // cashier: checkout and bill
+  const c = await staff(browser, 'cashier@zarrin.example', 'fa');
+  await expect(c).toHaveURL(/\/app\/checkout/);
+  await c.waitForTimeout(800);
+  await shot(c, '18-cashier-checkout-fa');
+  const bill = c.locator('.till__row button').first();
+  if (await bill.count()) {
+    await bill.click();
+    await expect(c.getByTestId('bill')).toBeVisible();
+    await c.waitForTimeout(500);
+    await shot(c, '19-cashier-bill-fa');
+  }
 });

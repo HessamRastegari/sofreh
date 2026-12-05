@@ -7,7 +7,9 @@ import type { MessageKey } from '../../i18n/messages.ts';
 import { api } from '../../lib/api.ts';
 import { useNow } from '../../lib/hooks.ts';
 import type { Order } from '../../lib/types.ts';
-import { allowedTransitions, type OrderStatus } from '../../../shared/orderStateMachine.ts';
+import { allowedTransitions, canEditOrder, canPlaceStaffOrder, type OrderStatus } from '../../../shared/orderStateMachine.ts';
+import { BillView } from './Bill.tsx';
+import { OrderComposer } from './OrderComposer.tsx';
 import { useMe } from './StaffApp.tsx';
 import { OrderCard } from './OrderCard.tsx';
 import { useLiveOrders } from './useOrders.ts';
@@ -27,6 +29,8 @@ export function Floor() {
   const { orders, service, stream, transition } = useLiveOrders();
   const [paying, setPaying] = useState<Order | null>(null);
   const [cancelling, setCancelling] = useState<Order | null>(null);
+  const [composing, setComposing] = useState<{ editing: Order | null } | null>(null);
+  const role = me.user.role;
 
   const act = (o: Order, to: OrderStatus) => {
     if (to === 'paid') return setPaying(o);
@@ -43,7 +47,8 @@ export function Floor() {
 
   return (
     <div className="container-wide">
-      <PageHead eyebrow={t('floorEyebrow')} title={t('floorTitle')} live={stream === 'live'} />
+      <PageHead eyebrow={t('floorEyebrow')} title={t('floorTitle')} live={stream === 'live'}
+        right={canPlaceStaffOrder(role) ? <button className="btn btn--gold" onClick={() => setComposing({ editing: null })} data-testid="new-order">+ {t('composeNew')}</button> : undefined} />
 
       {service.data && service.data.requests.length > 0 && (
         <div className="svc-strip" role="region" aria-live="polite">
@@ -66,7 +71,8 @@ export function Floor() {
               <section key={c.key} className="board__col" aria-label={t(c.key)}>
                 <header className="board__head"><span>{t(c.key)}</span><span className="board__count num">{list.length}</span></header>
                 {list.length === 0 ? <p className="board__empty">{t('colEmpty')}</p> : list.map((o) => (
-                  <OrderCard key={o.id} order={o} now={now} actions={allowedTransitions(o.status, me.user.role).filter((s) => s !== 'preparing' && s !== 'ready')} onAct={(to) => act(o, to)} />
+                  <OrderCard key={o.id} order={o} now={now} actions={allowedTransitions(o.status, role).filter((s) => s !== 'preparing' && s !== 'ready')} onAct={(to) => act(o, to)}
+                    extra={canEditOrder(o.status, role) ? <button className="btn btn--sm btn--ghost-light" onClick={() => setComposing({ editing: o })}>{t('act_edit')}</button> : undefined} />
                 ))}
               </section>
             );
@@ -75,7 +81,11 @@ export function Floor() {
       )}
 
       <Modal open={!!paying} onClose={() => setPaying(null)} title={paying ? t('payTitle', { n: paying.orderNo }) : ''}>
-        {paying && <PayForm order={paying} onDone={async (m) => { const ok = await transition(paying, 'paid', { paymentMethod: m }); if (ok) setPaying(null); }} />}
+        {paying && <BillView orderId={paying.id}><PayButtons onPick={async (m) => { const ok = await transition(paying, 'paid', { paymentMethod: m }); if (ok) setPaying(null); }} /></BillView>}
+      </Modal>
+      <Modal open={!!composing} onClose={() => setComposing(null)} variant="sheet"
+        title={composing?.editing ? t('composeTitleEdit', { n: composing.editing.orderNo }) : t('composeTitleNew')}>
+        {composing && <OrderComposer key={composing.editing?.id ?? 'new'} editing={composing.editing} onDone={() => { setComposing(null); void orders.reload(); }} />}
       </Modal>
       <Modal open={!!cancelling} onClose={() => setCancelling(null)} title={cancelling ? t('cancelTitle', { n: cancelling.orderNo }) : ''}>
         {cancelling && <CancelForm onDone={async (reason) => { const ok = await transition(cancelling, 'cancelled', { reason }); if (ok) setCancelling(null); }} />}
@@ -100,18 +110,15 @@ export function PageHead({ eyebrow, title, live, right }: { eyebrow: string; tit
   );
 }
 
-function PayForm({ order, onDone }: { order: Order; onDone: (m: 'cash' | 'card') => Promise<void> }) {
-  const { t, money } = useI18n();
+export function PayButtons({ onPick }: { onPick: (m: 'cash' | 'card') => Promise<void> }) {
+  const { t } = useI18n();
   const [busy, setBusy] = useState(false);
-  const go = async (m: 'cash' | 'card') => { setBusy(true); await onDone(m); setBusy(false); };
+  const go = async (m: 'cash' | 'card') => { setBusy(true); try { await onPick(m); } finally { setBusy(false); } };
   return (
-    <div style={{ display: 'grid', gap: 14 }}>
-      <div className="serif num" style={{ fontSize: 34, color: 'var(--pista-700)' }}>{money(order.total)}</div>
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-        <button className="btn btn--gold btn--lg" disabled={busy} onClick={() => go('card')}>{t('payCard')}</button>
-        <button className="btn btn--ghost-light btn--lg" disabled={busy} onClick={() => go('cash')}>{t('payCash')}</button>
-      </div>
-    </div>
+    <>
+      <button className="btn btn--gold btn--lg" disabled={busy} onClick={() => go('card')} data-testid="pay-card">{t('payCard')}</button>
+      <button className="btn btn--ghost-light btn--lg" disabled={busy} onClick={() => go('cash')} data-testid="pay-cash">{t('payCash')}</button>
+    </>
   );
 }
 

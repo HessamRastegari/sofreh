@@ -30,6 +30,7 @@ export function Kitchen() {
           {[{ label: t('kitchenToStart'), list: waiting }, { label: t('kitchenCooking'), list: cooking }].map((g) => (
             <section key={g.label}>
               <header className="board__head"><span>{g.label}</span><span className="board__count num">{g.list.length}</span></header>
+              {g.list.length === 0 && <p className="kitchen__none">—</p>}
               <div className="kitchen__grid">
                 {g.list.map((o) => (
                   <OrderCard key={o.id} big order={o} now={now} actions={allowedTransitions(o.status, me.user.role).filter((s) => s === 'preparing' || s === 'ready')} onAct={(to) => transition(o, to)} />

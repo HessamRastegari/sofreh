@@ -7,6 +7,7 @@ HOST="${1:?usage: deploy/hotfix-web.sh user@host [remote_dir]}"
 DIR="${2:-/opt/sofreh}"
 
 npm run build:web
+ssh "$HOST" "mkdir -p '$DIR/web-hotfix/web'"
 rsync -az --delete --partial dist/web/ "$HOST:$DIR/web-hotfix/web/"
 ssh "$HOST" "set -e; cd '$DIR'
   printf 'FROM sofreh-app:latest\nCOPY web /app/dist/web\n' > web-hotfix/Dockerfile
